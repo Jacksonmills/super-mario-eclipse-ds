@@ -1,0 +1,51 @@
+# Game disc images, patches, saves, and copyrighted assets (NEVER commit)
+*.iso
+*.ISO
+*.gcm
+*.GCM
+*.rvz
+*.RVZ
+*.ciso
+*.CISO
+*.nkit
+*.xdelta
+*.vcdiff
+*.7z
+*.gci
+*.GCI
+*.raw
+card-a/
+card-b/
+rom/
+mods/
+
+# Local scratch & agent working notes
+.scratch/
+
+# Build outputs & caches
+build/
+build-*/
+dist/
+out/
+.gradle/
+app/build/
+sms-port/build/
+*.apk
+*.aab
+*.so
+*.o
+*.a
+*.d
+
+# Local Android SDK & signing secrets
+local.properties
+*.keystore
+*.jks
+*.p12
+
+# IDE & OS files
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
