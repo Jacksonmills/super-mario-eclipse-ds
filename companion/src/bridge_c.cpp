@@ -3,11 +3,25 @@
 #include "eclipse_ds/disc_assets.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
+
+namespace {
+std::atomic<bool> s_runtimeReady{false};
+}  // namespace
 
 extern "C" {
 
+void eclipse_ds_mark_runtime_ready(void) {
+    s_runtimeReady.store(true, std::memory_order_release);
+}
+
+int eclipse_ds_is_runtime_ready(void) {
+    return s_runtimeReady.load(std::memory_order_acquire) ? 1 : 0;
+}
+
 void eclipse_ds_publish_snapshot_raw(const struct EclipseDsSnapshotRaw* raw) {
+    eclipse_ds_mark_runtime_ready();
     if (!raw) {
         return;
     }

@@ -246,9 +246,16 @@ void eclipse_ds_desktop_shutdown(void) {
 
 #else
 
+#include "eclipse_ds/bridge_c.h"
+
 extern "C" {
 void eclipse_ds_desktop_set_enabled(int enabled) { (void)enabled; }
-void eclipse_ds_desktop_init(struct SDL_Window* mainWindow) { (void)mainWindow; }
+void eclipse_ds_desktop_init(struct SDL_Window* mainWindow) {
+    (void)mainWindow;
+    // Called after smsbootstrap reserves the low 32-bit arena, port_main allocates
+    // the low game stack, map_mem1() reserves MEM1, and primary GX initializes.
+    eclipse_ds_mark_runtime_ready();
+}
 void eclipse_ds_desktop_present(void) {}
 int eclipse_ds_desktop_handle_event(const union SDL_Event* ev) { (void)ev; return 0; }
 void eclipse_ds_desktop_shutdown(void) {}

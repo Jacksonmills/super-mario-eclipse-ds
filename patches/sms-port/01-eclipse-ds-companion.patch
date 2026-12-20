@@ -8,7 +8,7 @@
  if(SMS_WITH_GX AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/platform/gx/CMakeLists.txt)
    add_subdirectory(platform/gx)
  endif()
-+if(ECLIPSE_DS_COMPANION_DIR AND EXISTS ${ECLIPSE_DS_COMPANION_DIR}/CMakeLists.txt)
++if(NOT TARGET eclipse_ds_companion AND ECLIPSE_DS_COMPANION_DIR AND EXISTS ${ECLIPSE_DS_COMPANION_DIR}/CMakeLists.txt)
 +  add_subdirectory(${ECLIPSE_DS_COMPANION_DIR} ${CMAKE_BINARY_DIR}/eclipse_ds_companion)
 +endif()
  

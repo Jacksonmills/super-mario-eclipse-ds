@@ -96,6 +96,10 @@ int eclipse_ds_pop_command_raw(uint8_t* outType, int32_t* outArg0);
 int eclipse_ds_is_secondary_display_active(void);
 uint8_t eclipse_ds_get_effective_top_hud(void);
 
+/* Signals that the game's 32-bit compatibility arena & MEM1 are reserved (Android EGL ordering). */
+void eclipse_ds_mark_runtime_ready(void);
+int eclipse_ds_is_runtime_ready(void);
+
 /* Runtime disc texture/font submission from game thread (zero committed assets). */
 void eclipse_ds_submit_disc_icon_timg(uint8_t iconId, const void* resTimg, uint32_t maxBytes);
 int eclipse_ds_has_disc_icon(uint8_t iconId);

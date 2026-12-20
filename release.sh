@@ -27,7 +27,9 @@ name=$version
 [[ $preview == 0 ]] || name="$version-preview.$preview"
 
 sms-port/android/build-native.sh --prepare
-./gradlew :app:assembleRelease "-PsmsPortRoot=$root/sms-port" "-PsmsAndroidPreview=$preview" "${@}"
+staged_port="$root/build-android/sms-port-patched"
+python3 "$root/tools/stage-sms-port.py" "$root/sms-port" "$root/patches/sms-port" "$staged_port"
+./gradlew :app:assembleRelease "-PsmsPortRoot=$root/sms-port" "-PsmsStagedPortRoot=$staged_port" "-PsmsAndroidPreview=$preview" "${@}"
 
 mkdir -p dist
 file="super-mario-eclipse-ds-$name-arm64.apk"

@@ -78,8 +78,10 @@ fi
 if [[ -z ${SMS_PORT_ROOT:-} ]]; then git -C "$root" submodule update --init sms-port; fi
 [[ -f "$port_root/android/build-native.sh" ]] || { echo 'Set SMS_PORT_ROOT to the Android port checkout.' >&2; exit 1; }
 "$port_root/android/build-native.sh" --prepare
+staged_port="$root/build-android/sms-port-patched"
+python3 "$root/tools/stage-sms-port.py" "$port_root" "$root/patches/sms-port" "$staged_port"
 cd "$root"
 apk=app/build/outputs/apk/debug/app-debug.apk
-./gradlew :app:assembleDebug "-PsmsPortRoot=$port_root" "${@}"
+./gradlew :app:assembleDebug "-PsmsPortRoot=$port_root" "-PsmsStagedPortRoot=$staged_port" "${@}"
 echo "Built $apk"
 echo "Install it on a device connected over USB with: $sdk_root/platform-tools/adb install -r $apk"
