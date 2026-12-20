@@ -55,6 +55,7 @@ constexpr GLbitfield kGL_COLOR_BUFFER_BIT = 0x00004000;
 
 struct GlProcs {
     void (*Viewport)(GLint, GLint, GLsizei, GLsizei) = nullptr;
+    void (*Scissor)(GLint, GLint, GLsizei, GLsizei) = nullptr;
     void (*ClearColor)(GLfloat, GLfloat, GLfloat, GLfloat) = nullptr;
     void (*Clear)(GLbitfield) = nullptr;
     void (*Enable)(GLenum) = nullptr;
@@ -192,6 +193,8 @@ uint8_t fallbackGlyphRow(char ch, int row) {
         {'(', {0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02}},
         {')', {0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08}},
         {'+', {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00}},
+        {'\'', {0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00}},
+        {'|', {0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}},
     };
     if (row < 0 || row >= 7) return 0;
     for (const auto& entry : kTable) {
@@ -222,6 +225,32 @@ const char* phaseLabel(GamePhase phase) {
         return "LOADING";
     }
     return "ECLIPSE DS";
+}
+
+Rect computeContentCard(const CompanionLayout& layout) {
+    const float pad = std::max(8.0f, 12.0f * layout.uiScale);
+    return Rect{
+        layout.content.x + pad,
+        layout.content.y + pad * 0.5f,
+        std::max(16.0f, layout.content.w - 2.0f * pad),
+        std::max(16.0f, layout.content.h - pad),
+    };
+}
+
+Color trackerRegionAccent(TrackerRegionId region) {
+    switch (region) {
+    case TrackerRegionId::IsleDelfino:
+        return kEclipseGold;
+    case TrackerRegionId::TransitAreas:
+        return kFluddCyan;
+    case TrackerRegionId::DaisyCruiser:
+        return kShadowPurple;
+    case TrackerRegionId::PeachsCastle:
+        return kEclipseAmber;
+    case TrackerRegionId::Count:
+        break;
+    }
+    return kEclipseGold;
 }
 
 }  // namespace
@@ -579,17 +608,321 @@ struct CompanionRenderer::Impl {
         }
     }
 
+    void drawTrackerShineSlot(const Rect& slotRect, const TrackerShineSlotState& slot, float uiScale) {
+        Color border = kPanelBorder;
+        Color collectedTint = kEclipseGold;
+        Color fallbackColor = kEclipseGold;
+
+        if (slot.isBlueCoinTrade) {
+            border = slot.collected ? kBlueCoinTint : rgbaHex(0x28436E, 0.90f);
+            collectedTint = rgbaHex(0xB8E4FF, 1.0f);
+            fallbackColor = kBlueCoinTint;
+        } else if (slot.category == ShineCategory::Coin100) {
+            border = slot.collected ? kEclipseAmber : rgbaHex(0x634824, 0.90f);
+            collectedTint = rgbaHex(0xFFE07A, 1.0f);
+            fallbackColor = kEclipseAmber;
+        } else if (slot.category == ShineCategory::Hidden) {
+            border = slot.collected ? kShadowPurple : rgbaHex(0x473369, 0.90f);
+            collectedTint = rgbaHex(0xFFF0A8, 1.0f);
+            fallbackColor = kShadowPurple;
+        } else {
+            border = slot.collected ? kEclipseGold : rgbaHex(0x2B3863, 0.85f);
+            collectedTint = kTextPrimary;
+            fallbackColor = kEclipseGold;
+        }
+
+        const Color bg = slot.collected ? rgbaHex(0x262B47, 0.95f) : rgbaHex(0x0B0F1E, 0.95f);
+        fillRect(slotRect, bg);
+        strokeRect(slotRect, std::max(1.0f, 1.0f * uiScale), border);
+
+        const float inset = std::max(1.0f, 1.5f * uiScale);
+        const Rect iconRect{
+            slotRect.x + inset,
+            slotRect.y + inset,
+            std::max(2.0f, slotRect.w - 2.0f * inset),
+            std::max(2.0f, slotRect.h - 2.0f * inset),
+        };
+        if (slot.collected) {
+            drawIcon(DiscIconId::Shine, iconRect, collectedTint, fallbackColor);
+        } else {
+            const GLuint tex = iconTex[static_cast<size_t>(DiscIconId::Shine)];
+            if (tex != 0) {
+                setTexture(tex);
+                pushQuad(iconRect.x, iconRect.y, iconRect.w, iconRect.h,
+                         0.0f, 0.0f, 1.0f, 1.0f, rgbaHex(0x52618A, 0.24f));
+            }
+        }
+    }
+
+    void drawTrackerTab(const CompanionLayout& layout,
+                        int surfaceHeight,
+                        const Rect& card,
+                        const CompanionSnapshot& snap,
+                        TrackerTabController& trackerTab) {
+        trackerTab.syncSnapshot(snap, card, layout.uiScale);
+        const TrackerProgressSnapshot progress = buildTrackerProgress(snap);
+        const TrackerTabLayout tabLayout = trackerTab.computeLayout(card, layout.uiScale, progress);
+
+        const float uiScale = layout.uiScale;
+        const float pad = std::max(6.0f, 8.0f * uiScale);
+
+        // --- Pinned Global Summary Header (240 Shines / 420 Blue Coins) ---
+        {
+            const Rect& hdr = tabLayout.headerRect;
+            fillRect(hdr, kPanelCard);
+            strokeRect(hdr, std::max(1.0f, 1.5f * uiScale), kEclipseGold);
+
+            const float titleH = std::max(11.0f, hdr.h * 0.34f);
+            const float legendH = std::max(8.5f, hdr.h * 0.22f);
+            drawText("ECLIPSE TRACKER", hdr.x + pad, hdr.y + pad * 0.45f, titleH, kEclipseGold);
+            drawText("EP  |  100C  |  HIDDEN", hdr.x + pad,
+                     hdr.y + pad * 0.45f + titleH + std::max(2.0f, 3.0f * uiScale),
+                     legendH, kTextMuted);
+
+            char shineBuf[32];
+            char blueBuf[32];
+            std::snprintf(shineBuf, sizeof(shineBuf), "%u/%u",
+                          static_cast<unsigned>(progress.totalShinesGot),
+                          static_cast<unsigned>(progress.totalShinesMax));
+            std::snprintf(blueBuf, sizeof(blueBuf), "%u/%u",
+                          static_cast<unsigned>(progress.totalBlueCoinsGot),
+                          static_cast<unsigned>(progress.totalBlueCoinsMax));
+
+            const float statH = std::max(10.0f, hdr.h * 0.32f);
+            const float iconSz = std::max(11.0f, statH * 1.15f);
+            const float blueW = measureTextWidth(blueBuf, statH);
+            const float shineW = measureTextWidth(shineBuf, statH);
+            const float statY = hdr.y + (hdr.h - iconSz) * 0.42f;
+
+            const float blueTextX = hdr.x + hdr.w - pad - blueW;
+            const float blueIconX = blueTextX - iconSz - pad * 0.35f;
+            drawIcon(DiscIconId::BlueCoin, {blueIconX, statY, iconSz, iconSz},
+                     kTextPrimary, kBlueCoinTint);
+            drawText(blueBuf, blueTextX, statY + (iconSz - statH) * 0.5f, statH, kBlueCoinTint);
+
+            const float shineTextX = blueIconX - pad * 1.4f - shineW;
+            const float shineIconX = shineTextX - iconSz - pad * 0.35f;
+            drawIcon(DiscIconId::Shine, {shineIconX, statY, iconSz, iconSz},
+                     kTextPrimary, kEclipseGold);
+            drawText(shineBuf, shineTextX, statY + (iconSz - statH) * 0.5f, statH, kEclipseGold);
+
+            // Slim dual progress bar along bottom edge of header
+            const float barH = std::max(2.5f, 3.0f * uiScale);
+            const float barY = hdr.y + hdr.h - barH - 2.0f;
+            const float halfW = std::max(4.0f, (hdr.w - 2.0f * pad - pad * 0.5f) * 0.5f);
+            const float shineFrac = progress.totalShinesMax > 0
+                ? static_cast<float>(progress.totalShinesGot) / static_cast<float>(progress.totalShinesMax)
+                : 0.0f;
+            const float blueFrac = progress.totalBlueCoinsMax > 0
+                ? static_cast<float>(progress.totalBlueCoinsGot) / static_cast<float>(progress.totalBlueCoinsMax)
+                : 0.0f;
+            fillRect({hdr.x + pad, barY, halfW, barH}, kTrackBg);
+            fillRect({hdr.x + pad, barY, halfW * shineFrac, barH}, kEclipseGold);
+            const float bar2X = hdr.x + pad + halfW + pad * 0.5f;
+            fillRect({bar2X, barY, halfW, barH}, kTrackBg);
+            fillRect({bar2X, barY, halfW * blueFrac, barH}, kBlueCoinTint);
+        }
+
+        // --- Clipped Scrollable Region & Stage Checklist ---
+        const Rect& vp = tabLayout.viewportRect;
+        fillRect(vp, kTrackBg);
+
+        flush();
+        if (gl.Scissor) {
+            const GLint scX = std::max(0, static_cast<GLint>(std::floor(vp.x)));
+            const GLint scY = std::max(0, surfaceHeight - static_cast<GLint>(std::ceil(vp.y + vp.h)));
+            const GLsizei scW = std::max(0, static_cast<GLsizei>(std::ceil(vp.w)));
+            const GLsizei scH = std::max(0, static_cast<GLsizei>(std::ceil(vp.h)));
+            gl.Enable(kGL_SCISSOR_TEST);
+            gl.Scissor(scX, scY, scW, scH);
+        }
+
+        const float scrollY = trackerTab.scrollY();
+        const float innerPad = std::max(6.0f, 8.0f * uiScale);
+        const float stageTopRowH = std::max(18.0f, 22.0f * uiScale);
+        const float slotSize = std::max(12.0f, 15.0f * uiScale);
+        const float slotGap = std::max(2.0f, 3.0f * uiScale);
+        const float slotRowH = slotSize + std::max(4.0f, 5.0f * uiScale);
+
+        for (const auto& row : tabLayout.rows) {
+            const float screenY = vp.y + row.contentY - scrollY;
+            if (screenY + row.height < vp.y - 2.0f || screenY > vp.y + vp.h + 2.0f) {
+                continue;
+            }
+            const Rect rowRect{vp.x + 2.0f, screenY, std::max(8.0f, vp.w - 4.0f), row.height};
+
+            if (row.kind == TrackerRowLayout::Kind::RegionHeader) {
+                const auto& region = progress.regions[static_cast<size_t>(row.region)];
+                const Color accent = trackerRegionAccent(row.region);
+                fillRect(rowRect, rgbaHex(0x131B32, 0.98f));
+                fillRect({rowRect.x, rowRect.y, std::max(3.0f, 4.0f * uiScale), rowRect.h}, accent);
+                fillRect({rowRect.x, rowRect.y + rowRect.h - 1.0f, rowRect.w, 1.0f}, kPanelBorder);
+
+                const float regFontH = std::max(10.0f, row.height * 0.46f);
+                drawText(region.name, rowRect.x + innerPad + 3.0f * uiScale,
+                         rowRect.y + (rowRect.h - regFontH) * 0.5f, regFontH, accent);
+
+                char regTotals[64];
+                if (region.blueCoinsTotal > 0) {
+                    std::snprintf(regTotals, sizeof(regTotals), "SHINES %u/%u   BLUE %u/%u",
+                                  static_cast<unsigned>(region.shinesGot),
+                                  static_cast<unsigned>(region.shinesTotal),
+                                  static_cast<unsigned>(region.blueCoinsGot),
+                                  static_cast<unsigned>(region.blueCoinsTotal));
+                } else if (region.shinesTotal > 0) {
+                    std::snprintf(regTotals, sizeof(regTotals), "SHINES %u/%u",
+                                  static_cast<unsigned>(region.shinesGot),
+                                  static_cast<unsigned>(region.shinesTotal));
+                } else {
+                    std::snprintf(regTotals, sizeof(regTotals), "POSTGAME HUB");
+                }
+                const float totH = std::max(8.5f, regFontH * 0.82f);
+                const float totW = measureTextWidth(regTotals, totH);
+                drawText(regTotals, rowRect.x + rowRect.w - innerPad - totW,
+                         rowRect.y + (rowRect.h - totH) * 0.5f, totH, kTextMuted);
+                continue;
+            }
+
+            // StageCard row
+            const auto& region = progress.regions[static_cast<size_t>(row.region)];
+            if (row.stageIndexInRegion >= region.stages.size()) {
+                continue;
+            }
+            const auto& stage = region.stages[row.stageIndexInRegion];
+            const bool complete = (stage.shinesGot == stage.shinesTotal) &&
+                                  (stage.blueCoinsGot == stage.blueCoinsTotal) &&
+                                  (stage.shinesTotal > 0 || stage.blueCoinsTotal > 0);
+
+            fillRect(rowRect, stage.isCurrentStage ? kTabActiveBg : kPanelCard);
+            strokeRect(rowRect,
+                       stage.isCurrentStage ? std::max(1.5f, 2.0f * uiScale) : 1.0f,
+                       stage.isCurrentStage ? kEclipseGold
+                                            : (complete ? kHealthGreen : kPanelBorder));
+            if (stage.isCurrentStage) {
+                fillRect({rowRect.x, rowRect.y, std::max(3.5f, 4.5f * uiScale), rowRect.h}, kEclipseGold);
+            }
+
+            // Stage top line: Name (+ HERE badge) on left, Shine & Blue Coin counts on right
+            const float topY = rowRect.y + innerPad * 0.65f;
+            const float nameH = std::max(10.0f, stageTopRowH * 0.62f);
+            float nameX = rowRect.x + innerPad + (stage.isCurrentStage ? 3.0f * uiScale : 0.0f);
+            if (stage.isCurrentStage) {
+                const float badgeH = std::max(9.0f, nameH * 0.82f);
+                const float badgeW = measureTextWidth("HERE", badgeH) + 6.0f * uiScale;
+                const Rect badgeRect{nameX, topY + (stageTopRowH - badgeH - 2.0f) * 0.5f,
+                                     badgeW, badgeH + 2.0f};
+                fillRect(badgeRect, kEclipseGold);
+                drawTextCentered("HERE", badgeRect, badgeH * 0.82f, kBgOled);
+                nameX += badgeW + innerPad * 0.6f;
+            }
+            drawText(stage.name, nameX, topY + (stageTopRowH - nameH) * 0.5f,
+                     nameH, stage.isCurrentStage ? kEclipseGold : kTextPrimary);
+
+            const float countH = std::max(9.5f, stageTopRowH * 0.54f);
+            const float smallIcon = std::max(10.0f, countH * 1.15f);
+            float rightCursor = rowRect.x + rowRect.w - innerPad;
+
+            if (stage.blueCoinsTotal > 0) {
+                char bcBuf[24];
+                std::snprintf(bcBuf, sizeof(bcBuf), "%u/%u",
+                              static_cast<unsigned>(stage.blueCoinsGot),
+                              static_cast<unsigned>(stage.blueCoinsTotal));
+                const float bcW = measureTextWidth(bcBuf, countH);
+                rightCursor -= bcW;
+                const Color bcColor = (stage.blueCoinsGot == stage.blueCoinsTotal)
+                    ? kHealthGreen
+                    : kBlueCoinTint;
+                drawText(bcBuf, rightCursor, topY + (stageTopRowH - countH) * 0.5f, countH, bcColor);
+                rightCursor -= smallIcon + 3.0f * uiScale;
+                drawIcon(DiscIconId::BlueCoin,
+                         {rightCursor, topY + (stageTopRowH - smallIcon) * 0.5f, smallIcon, smallIcon},
+                         kTextPrimary, kBlueCoinTint);
+                rightCursor -= innerPad * 0.9f;
+            }
+
+            if (stage.shinesTotal > 0) {
+                char shBuf[24];
+                std::snprintf(shBuf, sizeof(shBuf), "%u/%u",
+                              static_cast<unsigned>(stage.shinesGot),
+                              static_cast<unsigned>(stage.shinesTotal));
+                const float shW = measureTextWidth(shBuf, countH);
+                rightCursor -= shW;
+                const Color shColor = (stage.shinesGot == stage.shinesTotal)
+                    ? kHealthGreen
+                    : kEclipseGold;
+                drawText(shBuf, rightCursor, topY + (stageTopRowH - countH) * 0.5f, countH, shColor);
+                rightCursor -= smallIcon + 3.0f * uiScale;
+                drawIcon(DiscIconId::Shine,
+                         {rightCursor, topY + (stageTopRowH - smallIcon) * 0.5f, smallIcon, smallIcon},
+                         kTextPrimary, kEclipseGold);
+            } else if (stage.blueCoinsTotal == 0) {
+                const float hubW = measureTextWidth("HUB / PAINTINGS", countH * 0.85f);
+                drawText("HUB / PAINTINGS", rightCursor - hubW,
+                         topY + (stageTopRowH - countH * 0.85f) * 0.5f,
+                         countH * 0.85f, kTextMuted);
+            }
+
+            // Individual Shine Slots (Episode | 100-Coin | Hidden, plus Trade rows for Delfino Plaza)
+            if (!stage.shineSlots.empty()) {
+                const float slotsStartX = rowRect.x + innerPad + (stage.isCurrentStage ? 3.0f * uiScale : 0.0f);
+                float slotY = topY + stageTopRowH + innerPad * 0.35f;
+                const uint16_t perRow = std::max<uint16_t>(1, row.shineSlotsPerRow);
+
+                auto drawGroup = [&](bool tradeOnly) {
+                    uint16_t col = 0;
+                    bool hadAny = false;
+                    ShineCategory prevCat = ShineCategory::Episode;
+                    float xCursor = slotsStartX;
+                    for (const auto& slot : stage.shineSlots) {
+                        if (slot.isBlueCoinTrade != tradeOnly) {
+                            continue;
+                        }
+                        if (col >= perRow) {
+                            col = 0;
+                            slotY += slotRowH;
+                            xCursor = slotsStartX;
+                        } else if (hadAny && col > 0 && !tradeOnly && slot.category != prevCat) {
+                            // Subtle vertical divider between Episode | 100-Coin | Hidden groups
+                            fillRect({xCursor + 1.0f * uiScale, slotY + 2.0f * uiScale,
+                                      1.0f, std::max(4.0f, slotSize - 4.0f * uiScale)},
+                                     kPanelBorder);
+                            xCursor += std::max(4.0f, 5.0f * uiScale);
+                        }
+                        drawTrackerShineSlot({xCursor, slotY, slotSize, slotSize}, slot, uiScale);
+                        xCursor += slotSize + slotGap;
+                        prevCat = slot.category;
+                        hadAny = true;
+                        ++col;
+                    }
+                    if (hadAny) {
+                        slotY += slotRowH;
+                    }
+                };
+
+                drawGroup(false);
+                drawGroup(true);
+            }
+        }
+
+        flush();
+        if (gl.Scissor) {
+            gl.Disable(kGL_SCISSOR_TEST);
+        }
+
+        // Scrollbar track & thumb
+        fillRect(tabLayout.scrollbarTrackRect, kTrackBg);
+        fillRect(tabLayout.scrollbarThumbRect,
+                 trackerTab.isDragging() ? kEclipseGold : kPanelBorder);
+    }
+
     void drawContentPane(const CompanionLayout& layout,
+                         int surfaceHeight,
                          const CompanionSnapshot& snap,
                          const HudStripModel& hud,
-                         CompanionTab activeTab) {
+                         CompanionTab activeTab,
+                         TrackerTabController& trackerTab) {
         const float pad = std::max(8.0f, 12.0f * layout.uiScale);
-        const Rect card{
-            layout.content.x + pad,
-            layout.content.y + pad * 0.5f,
-            std::max(16.0f, layout.content.w - 2.0f * pad),
-            std::max(16.0f, layout.content.h - pad),
-        };
+        const Rect card = computeContentCard(layout);
         fillRect(card, kPanelBg);
         strokeRect(card, std::max(1.0f, 1.5f * layout.uiScale), kPanelBorder);
 
@@ -634,6 +967,11 @@ struct CompanionRenderer::Impl {
                 drawText(line, slotRect.x + pad, slotRect.y + (slotRect.h - bodyH) * 0.5f,
                          bodyH, kTextPrimary);
             }
+            return;
+        }
+
+        if (activeTab == CompanionTab::Tracker) {
+            drawTrackerTab(layout, surfaceHeight, card, snap, trackerTab);
             return;
         }
 
@@ -771,6 +1109,7 @@ bool CompanionRenderer::init(GlGetProcFn getProc) {
     GlProcs& g = impl_->gl;
     bool ok = true;
     ok &= loadProc(getProc, "glViewport", g.Viewport);
+    ok &= loadProc(getProc, "glScissor", g.Scissor);
     ok &= loadProc(getProc, "glClearColor", g.ClearColor);
     ok &= loadProc(getProc, "glClear", g.Clear);
     ok &= loadProc(getProc, "glEnable", g.Enable);
@@ -953,6 +1292,7 @@ bool CompanionRenderer::isInitialized() const {
 }
 
 void CompanionRenderer::syncSnapshotState(const CompanionSnapshot& snapshot, float dtSeconds) {
+    hasSyncedSnapshot_ = true;
     lastRoute_ = routeContextView(snapshot);
     if (uiState_.oledOff != powerCtrl_.isOledOff()) {
         powerCtrl_.setOledOff(uiState_.oledOff);
@@ -1017,7 +1357,7 @@ void CompanionRenderer::render(int width, int height,
         const CompanionLayout layout = computeCompanionLayout(width, height);
         const HudStripModel hud = buildHudStripModel(snapshot);
         impl_->drawHudStrip(layout, hud);
-        impl_->drawContentPane(layout, snapshot, hud, uiState_.activeTab);
+        impl_->drawContentPane(layout, height, snapshot, hud, uiState_.activeTab, trackerTab_);
         impl_->drawTabBar(layout, uiState_.activeTab);
         if (lastRoute_.isTransitionOrCutscene) {
             renderTransitionBadge(ctxCanvas, layout, lastRoute_);
@@ -1035,7 +1375,9 @@ void CompanionRenderer::render(int width, int height,
 }
 
 bool CompanionRenderer::onTap(int width, int height, float x, float y, CompanionBridge& bridge) {
-    (void)bridge;
+    if (!hasSyncedSnapshot_) {
+        lastRoute_ = routeContextView(bridge.readSnapshot());
+    }
     if (uiState_.oledOff != powerCtrl_.isOledOff()) {
         powerCtrl_.setOledOff(uiState_.oledOff);
     }
@@ -1063,10 +1405,66 @@ bool CompanionRenderer::onTap(int width, int height, float x, float y, Companion
     if (res.consumed) {
         return true;
     }
+    const CompanionTab prevTab = uiState_.activeTab;
     if (!hitOledOff && uiState_.handleTap(layout, x, y)) {
+        if (uiState_.activeTab == CompanionTab::Tracker && prevTab != CompanionTab::Tracker) {
+            const Rect card = computeContentCard(layout);
+            trackerTab_.onTabActivated(bridge.readSnapshot(), card, layout.uiScale);
+        }
         return true;
     }
     return res.outcome == OledTouchOutcome::RestoredFromAutoDim;
+}
+
+bool CompanionRenderer::onPointerDown(int width, int height, float x, float y, CompanionBridge& bridge) {
+    if (!hasSyncedSnapshot_) {
+        lastRoute_ = routeContextView(bridge.readSnapshot());
+    }
+    if (uiState_.oledOff || lastRoute_.view != ContextViewKind::GameplayTabs) {
+        return false;
+    }
+    if (uiState_.activeTab == CompanionTab::Tracker) {
+        const CompanionLayout layout = computeCompanionLayout(width, height);
+        const Rect card = computeContentCard(layout);
+        return trackerTab_.onPointerDown(card, layout.uiScale, x, y);
+    }
+    return false;
+}
+
+bool CompanionRenderer::onPointerMove(int width, int height, float x, float y, CompanionBridge& bridge) {
+    if (!hasSyncedSnapshot_) {
+        lastRoute_ = routeContextView(bridge.readSnapshot());
+    }
+    if (uiState_.oledOff || lastRoute_.view != ContextViewKind::GameplayTabs) {
+        return false;
+    }
+    if (uiState_.activeTab == CompanionTab::Tracker) {
+        const CompanionLayout layout = computeCompanionLayout(width, height);
+        const Rect card = computeContentCard(layout);
+        const TrackerProgressSnapshot progress = buildTrackerProgress(bridge.readSnapshot());
+        return trackerTab_.onPointerMove(card, layout.uiScale, x, y, progress);
+    }
+    return false;
+}
+
+void CompanionRenderer::onPointerUp() {
+    trackerTab_.onPointerUp();
+}
+
+bool CompanionRenderer::onScrollWheel(int width, int height, float deltaY, CompanionBridge& bridge) {
+    if (!hasSyncedSnapshot_) {
+        lastRoute_ = routeContextView(bridge.readSnapshot());
+    }
+    if (uiState_.oledOff || lastRoute_.view != ContextViewKind::GameplayTabs) {
+        return false;
+    }
+    if (uiState_.activeTab == CompanionTab::Tracker) {
+        const CompanionLayout layout = computeCompanionLayout(width, height);
+        const Rect card = computeContentCard(layout);
+        const TrackerProgressSnapshot progress = buildTrackerProgress(bridge.readSnapshot());
+        return trackerTab_.onScrollWheel(card, layout.uiScale, deltaY, progress);
+    }
+    return false;
 }
 
 }  // namespace eclipse_ds

@@ -6,8 +6,10 @@ add_library(eclipse_ds_companion STATIC
   src/bridge_c.cpp
   src/context_state.cpp
   src/disc_assets.cpp
+  src/tracker_data.cpp
   src/ui_context_views.cpp
   src/ui_hud_strip.cpp
+  src/ui_tracker_tab.cpp
   src/renderer_gl.cpp
   port_hooks/file_select_export.cpp
 )

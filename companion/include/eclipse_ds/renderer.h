@@ -5,6 +5,7 @@
 #include "eclipse_ds/context_state.h"
 #include "eclipse_ds/disc_assets.h"
 #include "eclipse_ds/hud_strip.h"
+#include "eclipse_ds/tracker_tab.h"
 
 #include <chrono>
 #include <cstdint>
@@ -35,11 +36,20 @@ public:
     // Updates last routed view & power state (used by render() and deterministic host tests).
     void syncSnapshotState(const CompanionSnapshot& snapshot, float dtSeconds);
 
+    // Touch / mouse drag and scroll-wheel events for scrollable tabs (e.g. Tracker).
+    bool onPointerDown(int width, int height, float x, float y, CompanionBridge& bridge);
+    bool onPointerMove(int width, int height, float x, float y, CompanionBridge& bridge);
+    void onPointerUp();
+    bool onScrollWheel(int width, int height, float deltaY, CompanionBridge& bridge);
+
     const CompanionUiState& uiState() const { return uiState_; }
     CompanionUiState& uiState() { return uiState_; }
 
     const OledPowerController& powerController() const { return powerCtrl_; }
     OledPowerController& powerController() { return powerCtrl_; }
+
+    const TrackerTabController& trackerTab() const { return trackerTab_; }
+    TrackerTabController& trackerTab() { return trackerTab_; }
 
 private:
     struct Impl;
@@ -48,7 +58,9 @@ private:
     OledPowerController powerCtrl_{};
     ContextRoute lastRoute_{};
     bool hasRenderTimestamp_ = false;
+    bool hasSyncedSnapshot_ = false;
     std::chrono::steady_clock::time_point lastRenderTime_{};
+    TrackerTabController trackerTab_{};
 };
 
 }  // namespace eclipse_ds
