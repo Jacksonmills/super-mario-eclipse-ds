@@ -694,12 +694,17 @@ struct CompanionRenderer::Impl {
                       barW * (static_cast<float>(hud.totalBlueCoins) / static_cast<float>(kEclipseTotalBlueCoins)),
                       barH}, kBlueCoinTint);
         } else {
-            const std::string hudModeStr = (snap.effectiveTopHud == TopHudMode::CleanTop)
-                ? "TOP HUD: CLEAN TOP (WII U)"
-                : "TOP HUD: CLASSIC TOP (3DS)";
-            drawText(hudModeStr, card.x + pad, card.y + pad + titleH + bodyH * 2.5f, bodyH, kFluddCyan);
+            const bool isClean = (snap.effectiveTopHud == TopHudMode::CleanTop);
+            const Rect& toggleBox = layout.quickDeckHudToggle;
+            fillRect(toggleBox, isClean ? kTabActiveBg : kPanelCard);
+            strokeRect(toggleBox, 2.0f, isClean ? kFluddCyan : kEclipseAmber);
+            const std::string hudModeStr = isClean
+                ? "TOP HUD: CLEAN TOP (WII U)  [TAP]"
+                : "TOP HUD: CLASSIC TOP (3DS)  [TAP]";
+            drawTextCentered(hudModeStr, toggleBox, std::max(10.0f, bodyH * 0.95f),
+                             isClean ? kFluddCyan : kEclipseAmber);
             drawText("CHARACTER: " + hud.characterName, card.x + pad,
-                     card.y + pad + titleH + bodyH * 4.2f, bodyH, kTextPrimary);
+                     toggleBox.y + toggleBox.h + pad, bodyH, kTextPrimary);
         }
     }
 
@@ -977,9 +982,18 @@ void CompanionRenderer::render(int width, int height,
 }
 
 bool CompanionRenderer::onTap(int width, int height, float x, float y, CompanionBridge& bridge) {
-    (void)bridge;
     const CompanionLayout layout = computeCompanionLayout(width, height);
-    return uiState_.handleTap(layout, x, y);
+    if (uiState_.handleTap(layout, x, y)) {
+        return true;
+    }
+    if (uiState_.activeTab == CompanionTab::QuickDeck && layout.quickDeckHudToggle.contains(x, y)) {
+        const TopHudMode nextMode = (bridge.requestedTopHudMode() == TopHudMode::CleanTop)
+            ? TopHudMode::ClassicTop
+            : TopHudMode::CleanTop;
+        bridge.pushCommand({CommandType::SetTopHudMode, static_cast<int32_t>(nextMode)});
+        return true;
+    }
+    return false;
 }
 
 }  // namespace eclipse_ds

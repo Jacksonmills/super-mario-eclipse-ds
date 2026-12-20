@@ -10,6 +10,18 @@ extern "C" {
 #define ECLIPSE_DS_MAX_PINS 96
 #define ECLIPSE_DS_SAVE_SLOTS 3
 
+/* Top HUD element bitmask matching eclipse_ds::kHudElem* */
+enum {
+    ECLIPSE_DS_HUD_COINS = 1u << 0,
+    ECLIPSE_DS_HUD_SHINES = 1u << 1,
+    ECLIPSE_DS_HUD_BLUE_COINS = 1u << 2,
+    ECLIPSE_DS_HUD_HEALTH = 1u << 3,
+    ECLIPSE_DS_HUD_WATER = 1u << 4,
+    ECLIPSE_DS_HUD_LIVES = 1u << 5,
+    ECLIPSE_DS_HUD_RED_COINS = 1u << 6,
+    ECLIPSE_DS_HUD_GAMEPLAY_ALL = 0x7Fu
+};
+
 /* GamePhase values matching eclipse_ds::GamePhase */
 enum {
     ECLIPSE_DS_PHASE_BOOT = 0,
@@ -95,6 +107,12 @@ void eclipse_ds_publish_snapshot_raw(const struct EclipseDsSnapshotRaw* raw);
 int eclipse_ds_pop_command_raw(uint8_t* outType, int32_t* outArg0);
 int eclipse_ds_is_secondary_display_active(void);
 uint8_t eclipse_ds_get_effective_top_hud(void);
+
+/* Persistent Clean Top / Classic Top HUD mode control across C/C++ game seam. */
+void eclipse_ds_hud_init(void);
+void eclipse_ds_hud_init_with_path(const char* configPath);
+int eclipse_ds_apply_hud_command_raw(uint8_t cmdType, int32_t arg0);
+uint32_t eclipse_ds_get_top_hud_hidden_mask(uint8_t phase);
 
 /* Runtime disc texture/font submission from game thread (zero committed assets). */
 void eclipse_ds_submit_disc_icon_timg(uint8_t iconId, const void* resTimg, uint32_t maxBytes);

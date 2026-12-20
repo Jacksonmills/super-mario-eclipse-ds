@@ -12,6 +12,7 @@ cxx=${CXX:-g++}
 sources=(
   "$root/companion/src/bridge.cpp"
   "$root/companion/src/bridge_c.cpp"
+  "$root/companion/src/hud_mode.cpp"
   "$root/companion/src/ui_hud_strip.cpp"
   "$root/companion/src/disc_assets.cpp"
   "$root/companion/src/renderer_gl.cpp"

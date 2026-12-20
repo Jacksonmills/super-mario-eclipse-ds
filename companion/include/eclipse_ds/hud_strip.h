@@ -67,6 +67,9 @@ struct CompanionLayout {
     Rect tabTracker{};
     Rect tabQuickDeck{};
     Rect tabOledOff{};
+
+    // Interactive Quick Deck controls (inside content)
+    Rect quickDeckHudToggle{};
 };
 
 struct CompanionUiState {

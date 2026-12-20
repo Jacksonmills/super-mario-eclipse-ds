@@ -5,6 +5,7 @@ add_library(eclipse_ds_companion STATIC
   src/bridge.cpp
   src/bridge_c.cpp
   src/disc_assets.cpp
+  src/hud_mode.cpp
   src/ui_hud_strip.cpp
   src/renderer_gl.cpp
 )
