@@ -1,0 +1,985 @@
+#include "eclipse_ds/renderer.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace eclipse_ds {
+
+namespace {
+
+// Minimal GL 3.3 Core / GLES 3.1 constants & function pointer types (zero external GL headers needed).
+using GLenum = unsigned int;
+using GLboolean = unsigned char;
+using GLbitfield = unsigned int;
+using GLint = int;
+using GLsizei = int;
+using GLuint = unsigned int;
+using GLfloat = float;
+using GLsizeiptr = std::ptrdiff_t;
+using GLchar = char;
+
+constexpr GLenum kGL_FALSE = 0;
+constexpr GLenum kGL_TRIANGLES = 0x0004;
+constexpr GLenum kGL_SRC_ALPHA = 0x0302;
+constexpr GLenum kGL_ONE_MINUS_SRC_ALPHA = 0x0303;
+constexpr GLenum kGL_BLEND = 0x0BE2;
+constexpr GLenum kGL_DEPTH_TEST = 0x0B71;
+constexpr GLenum kGL_SCISSOR_TEST = 0x0C11;
+constexpr GLenum kGL_CULL_FACE = 0x0B44;
+constexpr GLenum kGL_TEXTURE_2D = 0x0DE1;
+constexpr GLenum kGL_UNSIGNED_BYTE = 0x1401;
+constexpr GLenum kGL_FLOAT = 0x1406;
+constexpr GLenum kGL_RGBA = 0x1908;
+constexpr GLenum kGL_LINEAR = 0x2601;
+constexpr GLenum kGL_TEXTURE_MAG_FILTER = 0x2800;
+constexpr GLenum kGL_TEXTURE_MIN_FILTER = 0x2801;
+constexpr GLenum kGL_TEXTURE_WRAP_S = 0x2802;
+constexpr GLenum kGL_TEXTURE_WRAP_T = 0x2803;
+constexpr GLenum kGL_CLAMP_TO_EDGE = 0x812F;
+constexpr GLenum kGL_TEXTURE0 = 0x84C0;
+constexpr GLenum kGL_ARRAY_BUFFER = 0x8892;
+constexpr GLenum kGL_DYNAMIC_DRAW = 0x88E8;
+constexpr GLenum kGL_FRAGMENT_SHADER = 0x8B30;
+constexpr GLenum kGL_VERTEX_SHADER = 0x8B31;
+constexpr GLenum kGL_COMPILE_STATUS = 0x8B81;
+constexpr GLenum kGL_LINK_STATUS = 0x8B82;
+constexpr GLbitfield kGL_COLOR_BUFFER_BIT = 0x00004000;
+
+struct GlProcs {
+    void (*Viewport)(GLint, GLint, GLsizei, GLsizei) = nullptr;
+    void (*ClearColor)(GLfloat, GLfloat, GLfloat, GLfloat) = nullptr;
+    void (*Clear)(GLbitfield) = nullptr;
+    void (*Enable)(GLenum) = nullptr;
+    void (*Disable)(GLenum) = nullptr;
+    void (*BlendFunc)(GLenum, GLenum) = nullptr;
+    GLuint (*CreateShader)(GLenum) = nullptr;
+    void (*ShaderSource)(GLuint, GLsizei, const GLchar* const*, const GLint*) = nullptr;
+    void (*CompileShader)(GLuint) = nullptr;
+    void (*GetShaderiv)(GLuint, GLenum, GLint*) = nullptr;
+    void (*GetShaderInfoLog)(GLuint, GLsizei, GLsizei*, GLchar*) = nullptr;
+    void (*DeleteShader)(GLuint) = nullptr;
+    GLuint (*CreateProgram)(void) = nullptr;
+    void (*AttachShader)(GLuint, GLuint) = nullptr;
+    void (*LinkProgram)(GLuint) = nullptr;
+    void (*GetProgramiv)(GLuint, GLenum, GLint*) = nullptr;
+    void (*GetProgramInfoLog)(GLuint, GLsizei, GLsizei*, GLchar*) = nullptr;
+    void (*UseProgram)(GLuint) = nullptr;
+    void (*DeleteProgram)(GLuint) = nullptr;
+    GLint (*GetUniformLocation)(GLuint, const GLchar*) = nullptr;
+    void (*Uniform2f)(GLint, GLfloat, GLfloat) = nullptr;
+    void (*Uniform1i)(GLint, GLint) = nullptr;
+    void (*GenVertexArrays)(GLsizei, GLuint*) = nullptr;
+    void (*BindVertexArray)(GLuint) = nullptr;
+    void (*DeleteVertexArrays)(GLsizei, const GLuint*) = nullptr;
+    void (*GenBuffers)(GLsizei, GLuint*) = nullptr;
+    void (*BindBuffer)(GLenum, GLuint) = nullptr;
+    void (*BufferData)(GLenum, GLsizeiptr, const void*, GLenum) = nullptr;
+    void (*DeleteBuffers)(GLsizei, const GLuint*) = nullptr;
+    void (*EnableVertexAttribArray)(GLuint) = nullptr;
+    void (*VertexAttribPointer)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*) = nullptr;
+    void (*GenTextures)(GLsizei, GLuint*) = nullptr;
+    void (*BindTexture)(GLenum, GLuint) = nullptr;
+    void (*TexParameteri)(GLenum, GLenum, GLint) = nullptr;
+    void (*TexImage2D)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*) = nullptr;
+    void (*ActiveTexture)(GLenum) = nullptr;
+    void (*DeleteTextures)(GLsizei, const GLuint*) = nullptr;
+    void (*DrawArrays)(GLenum, GLint, GLsizei) = nullptr;
+};
+
+template <typename Fn>
+bool loadProc(GlGetProcFn getProc, const char* name, Fn& out) {
+    out = reinterpret_cast<Fn>(getProc(name));
+    return out != nullptr;
+}
+
+struct Color {
+    float r, g, b, a;
+};
+
+constexpr Color rgbaHex(uint32_t hex, float a = 1.0f) {
+    return {
+        static_cast<float>((hex >> 16) & 0xFFu) / 255.0f,
+        static_cast<float>((hex >> 8) & 0xFFu) / 255.0f,
+        static_cast<float>(hex & 0xFFu) / 255.0f,
+        a,
+    };
+}
+
+// Eclipse Twilight / OLED-Dark Palette
+constexpr Color kBgOled = rgbaHex(0x060811, 1.0f);
+constexpr Color kPanelBg = rgbaHex(0x101628, 0.96f);
+constexpr Color kPanelCard = rgbaHex(0x161E36, 0.96f);
+constexpr Color kPanelBorder = rgbaHex(0x2B3863, 0.95f);
+constexpr Color kTabBg = rgbaHex(0x0C1020, 0.98f);
+constexpr Color kTabActiveBg = rgbaHex(0x222D54, 1.0f);
+constexpr Color kEclipseGold = rgbaHex(0xF8C64A, 1.0f);
+constexpr Color kEclipseAmber = rgbaHex(0xF29F3D, 1.0f);
+constexpr Color kFluddCyan = rgbaHex(0x36D7FF, 1.0f);
+constexpr Color kFluddBlue = rgbaHex(0x1C7ED6, 1.0f);
+constexpr Color kBlueCoinTint = rgbaHex(0x4DA3FF, 1.0f);
+constexpr Color kRedCoinTint = rgbaHex(0xF2545B, 1.0f);
+constexpr Color kHealthGreen = rgbaHex(0x4EE085, 1.0f);
+constexpr Color kHealthLow = rgbaHex(0xFF4D5A, 1.0f);
+constexpr Color kShadowPurple = rgbaHex(0xA66BFF, 1.0f);
+constexpr Color kTextPrimary = rgbaHex(0xF1F5FF, 1.0f);
+constexpr Color kTextMuted = rgbaHex(0x9AA9CC, 0.92f);
+constexpr Color kTrackBg = rgbaHex(0x0A0E1B, 1.0f);
+
+struct Vertex {
+    float x, y;
+    float u, v;
+    float r, g, b, a;
+};
+
+// Compact 5x7 geometric fallback bitmap font used ONLY before the disc's gpSystemFont mounts.
+// Zero copyrighted assets — basic geometric glyphs for ASCII digits/uppercase/punctuation.
+uint8_t fallbackGlyphRow(char ch, int row) {
+    const char c = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    struct Entry {
+        char ch;
+        uint8_t rows[7];
+    };
+    static constexpr Entry kTable[] = {
+        {'0', {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}},
+        {'1', {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}},
+        {'2', {0x0E, 0x11, 0x01, 0x06, 0x08, 0x10, 0x1F}},
+        {'3', {0x0E, 0x11, 0x01, 0x06, 0x01, 0x11, 0x0E}},
+        {'4', {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}},
+        {'5', {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E}},
+        {'6', {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}},
+        {'7', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}},
+        {'8', {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}},
+        {'9', {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C}},
+        {'A', {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}},
+        {'B', {0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E}},
+        {'C', {0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E}},
+        {'D', {0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C}},
+        {'E', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F}},
+        {'F', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}},
+        {'G', {0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F}},
+        {'H', {0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}},
+        {'I', {0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E}},
+        {'J', {0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C}},
+        {'K', {0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11}},
+        {'L', {0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F}},
+        {'M', {0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11}},
+        {'N', {0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11}},
+        {'O', {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}},
+        {'P', {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10}},
+        {'Q', {0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D}},
+        {'R', {0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11}},
+        {'S', {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}},
+        {'T', {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}},
+        {'U', {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}},
+        {'V', {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04}},
+        {'W', {0x11, 0x11, 0x11, 0x15, 0x15, 0x1B, 0x11}},
+        {'X', {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}},
+        {'Y', {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04}},
+        {'Z', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}},
+        {'/', {0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10}},
+        {':', {0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00}},
+        {'-', {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00}},
+        {'.', {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C}},
+        {'%', {0x19, 0x1A, 0x02, 0x04, 0x08, 0x0B, 0x13}},
+        {'(', {0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02}},
+        {')', {0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08}},
+        {'+', {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00}},
+    };
+    if (row < 0 || row >= 7) return 0;
+    for (const auto& entry : kTable) {
+        if (entry.ch == c) {
+            return entry.rows[row];
+        }
+    }
+    return 0;
+}
+
+const char* phaseLabel(GamePhase phase) {
+    switch (phase) {
+    case GamePhase::Boot:
+        return "BOOTING ECLIPSE";
+    case GamePhase::Title:
+        return "TITLE SCREEN";
+    case GamePhase::FileSelect:
+        return "SELECT SAVE FILE";
+    case GamePhase::EpisodeSelect:
+        return "EPISODE SELECT";
+    case GamePhase::InStage:
+        return "IN STAGE";
+    case GamePhase::Pause:
+        return "PAUSED";
+    case GamePhase::Cutscene:
+        return "CUTSCENE";
+    case GamePhase::Loading:
+        return "LOADING";
+    }
+    return "ECLIPSE DS";
+}
+
+}  // namespace
+
+struct CompanionRenderer::Impl {
+    GlProcs gl{};
+    bool initialized = false;
+
+    GLuint program = 0;
+    GLuint vao = 0;
+    GLuint vbo = 0;
+    GLint locScreenSize = -1;
+    GLint locTex = -1;
+    GLuint whiteTex = 0;
+
+    std::array<GLuint, static_cast<size_t>(DiscIconId::Count)> iconTex{};
+    GLuint fontTex = 0;
+    DiscFontAtlas fontMetrics{};
+    bool hasFont = false;
+    uint64_t uploadedAssetGen = 0;
+
+    GLuint currentTex = 0;
+    std::vector<Vertex> batch;
+
+    GLuint compileShader(GLenum type, const char* src) {
+        GLuint s = gl.CreateShader(type);
+        gl.ShaderSource(s, 1, &src, nullptr);
+        gl.CompileShader(s);
+        GLint ok = 0;
+        gl.GetShaderiv(s, kGL_COMPILE_STATUS, &ok);
+        if (!ok) {
+            char log[512] = {};
+            gl.GetShaderInfoLog(s, sizeof(log), nullptr, log);
+            std::fprintf(stderr, "[eclipse-ds] shader compile failed: %s\n", log);
+            gl.DeleteShader(s);
+            return 0;
+        }
+        return s;
+    }
+
+    GLuint uploadRgbaTexture(GLuint existing, uint32_t w, uint32_t h, const uint8_t* rgba) {
+        GLuint tex = existing;
+        if (tex == 0) {
+            gl.GenTextures(1, &tex);
+        }
+        gl.BindTexture(kGL_TEXTURE_2D, tex);
+        gl.TexParameteri(kGL_TEXTURE_2D, kGL_TEXTURE_MIN_FILTER, static_cast<GLint>(kGL_LINEAR));
+        gl.TexParameteri(kGL_TEXTURE_2D, kGL_TEXTURE_MAG_FILTER, static_cast<GLint>(kGL_LINEAR));
+        gl.TexParameteri(kGL_TEXTURE_2D, kGL_TEXTURE_WRAP_S, static_cast<GLint>(kGL_CLAMP_TO_EDGE));
+        gl.TexParameteri(kGL_TEXTURE_2D, kGL_TEXTURE_WRAP_T, static_cast<GLint>(kGL_CLAMP_TO_EDGE));
+        gl.TexImage2D(kGL_TEXTURE_2D, 0, static_cast<GLint>(kGL_RGBA),
+                      static_cast<GLsizei>(w), static_cast<GLsizei>(h), 0,
+                      kGL_RGBA, kGL_UNSIGNED_BYTE, rgba);
+        return tex;
+    }
+
+    void syncDiscAssets(const DiscAssetStore& assets) {
+        const uint64_t gen = assets.generation();
+        if (gen == uploadedAssetGen) {
+            return;
+        }
+        for (size_t i = 0; i < static_cast<size_t>(DiscIconId::Count); ++i) {
+            RgbaImage img;
+            if (assets.getIcon(static_cast<DiscIconId>(i), img)) {
+                iconTex[i] = uploadRgbaTexture(iconTex[i], img.width, img.height, img.rgba.data());
+            }
+        }
+        DiscFontAtlas font;
+        if (assets.getFontAtlas(font)) {
+            fontTex = uploadRgbaTexture(fontTex, font.atlas.width, font.atlas.height, font.atlas.rgba.data());
+            fontMetrics = std::move(font);
+            hasFont = true;
+        }
+        uploadedAssetGen = gen;
+    }
+
+    void flush() {
+        if (batch.empty()) {
+            return;
+        }
+        gl.ActiveTexture(kGL_TEXTURE0);
+        gl.BindTexture(kGL_TEXTURE_2D, currentTex ? currentTex : whiteTex);
+        gl.BindVertexArray(vao);
+        gl.BindBuffer(kGL_ARRAY_BUFFER, vbo);
+        gl.BufferData(kGL_ARRAY_BUFFER,
+                      static_cast<GLsizeiptr>(batch.size() * sizeof(Vertex)),
+                      batch.data(),
+                      kGL_DYNAMIC_DRAW);
+        gl.DrawArrays(kGL_TRIANGLES, 0, static_cast<GLsizei>(batch.size()));
+        batch.clear();
+    }
+
+    void setTexture(GLuint tex) {
+        const GLuint target = tex ? tex : whiteTex;
+        if (currentTex != target) {
+            flush();
+            currentTex = target;
+        }
+    }
+
+    void pushQuad(float x, float y, float w, float h,
+                  float u0, float v0, float u1, float v1,
+                  Color c) {
+        if (w <= 0.0f || h <= 0.0f || c.a <= 0.0f) return;
+        const Vertex v[6] = {
+            {x, y, u0, v0, c.r, c.g, c.b, c.a},
+            {x + w, y, u1, v0, c.r, c.g, c.b, c.a},
+            {x + w, y + h, u1, v1, c.r, c.g, c.b, c.a},
+            {x, y, u0, v0, c.r, c.g, c.b, c.a},
+            {x + w, y + h, u1, v1, c.r, c.g, c.b, c.a},
+            {x, y + h, u0, v1, c.r, c.g, c.b, c.a},
+        };
+        batch.insert(batch.end(), v, v + 6);
+    }
+
+    void fillRect(const Rect& r, Color c) {
+        setTexture(whiteTex);
+        pushQuad(r.x, r.y, r.w, r.h, 0.0f, 0.0f, 1.0f, 1.0f, c);
+    }
+
+    void strokeRect(const Rect& r, float thickness, Color c) {
+        fillRect({r.x, r.y, r.w, thickness}, c);
+        fillRect({r.x, r.y + r.h - thickness, r.w, thickness}, c);
+        fillRect({r.x, r.y, thickness, r.h}, c);
+        fillRect({r.x + r.w - thickness, r.y, thickness, r.h}, c);
+    }
+
+    void drawIcon(DiscIconId id, const Rect& r, Color tint, Color fallbackColor) {
+        const GLuint tex = iconTex[static_cast<size_t>(id)];
+        if (tex != 0) {
+            setTexture(tex);
+            pushQuad(r.x, r.y, r.w, r.h, 0.0f, 0.0f, 1.0f, 1.0f, tint);
+            return;
+        }
+        // Clean geometric fallback when disc archive hasn't mounted yet (e.g., Boot).
+        const float cx = r.x + r.w * 0.5f;
+        const float cy = r.y + r.h * 0.5f;
+        const float rad = std::min(r.w, r.h) * 0.36f;
+        fillRect({cx - rad, cy - rad, rad * 2.0f, rad * 2.0f}, fallbackColor);
+        strokeRect({cx - rad, cy - rad, rad * 2.0f, rad * 2.0f}, std::max(1.0f, rad * 0.2f), kTextPrimary);
+    }
+
+    float measureTextWidth(const std::string& text, float height) const {
+        if (text.empty()) return 0.0f;
+        if (hasFont && fontTex != 0 && fontMetrics.lineHeight > 0.0f) {
+            const float scale = height / fontMetrics.lineHeight;
+            float w = 0.0f;
+            for (char ch : text) {
+                const int code = static_cast<unsigned char>(ch);
+                if (code >= 0x20 && code <= 0x7E) {
+                    const auto& g = fontMetrics.glyphs[static_cast<size_t>(code - 0x20)];
+                    w += (g.advance > 0.0f ? g.advance : fontMetrics.cellWidth * 0.55f) * scale;
+                } else {
+                    w += fontMetrics.cellWidth * 0.5f * scale;
+                }
+            }
+            return w;
+        }
+        return static_cast<float>(text.size()) * (height * 0.62f);
+    }
+
+    void drawText(const std::string& text, float x, float y, float height, Color c) {
+        if (text.empty() || height <= 1.0f) return;
+        if (hasFont && fontTex != 0 && fontMetrics.lineHeight > 0.0f) {
+            const float scale = height / fontMetrics.lineHeight;
+            const float gw = fontMetrics.cellWidth * scale;
+            const float gh = fontMetrics.cellHeight * scale;
+            setTexture(fontTex);
+            float cursorX = x;
+            for (char ch : text) {
+                const int code = static_cast<unsigned char>(ch);
+                if (code >= 0x20 && code <= 0x7E) {
+                    const auto& g = fontMetrics.glyphs[static_cast<size_t>(code - 0x20)];
+                    if (g.valid) {
+                        const float gx = cursorX - g.leftBearing * scale;
+                        pushQuad(gx, y, gw, gh, g.u0, g.v0, g.u1, g.v1, c);
+                    }
+                    cursorX += (g.advance > 0.0f ? g.advance : fontMetrics.cellWidth * 0.55f) * scale;
+                } else {
+                    cursorX += fontMetrics.cellWidth * 0.5f * scale;
+                }
+            }
+            return;
+        }
+
+        // Crisp fallback pixel-stroke glyphs before gpSystemFont mounts.
+        setTexture(whiteTex);
+        const float px = std::max(1.0f, height / 7.0f);
+        const float stepX = px * 6.0f;
+        float cursorX = x;
+        for (char ch : text) {
+            if (ch != ' ') {
+                for (int row = 0; row < 7; ++row) {
+                    const uint8_t bits = fallbackGlyphRow(ch, row);
+                    for (int col = 0; col < 5; ++col) {
+                        if (bits & (1u << (4 - col))) {
+                            pushQuad(cursorX + col * px, y + row * px, px * 0.92f, px * 0.92f,
+                                     0.0f, 0.0f, 1.0f, 1.0f, c);
+                        }
+                    }
+                }
+            }
+            cursorX += stepX;
+        }
+    }
+
+    void drawTextCentered(const std::string& text, const Rect& box, float height, Color c) {
+        const float tw = measureTextWidth(text, height);
+        const float tx = box.x + (box.w - tw) * 0.5f;
+        const float ty = box.y + (box.h - height) * 0.5f;
+        drawText(text, tx, ty, height, c);
+    }
+
+    void drawHudStrip(const CompanionLayout& layout, const HudStripModel& hud) {
+        fillRect(layout.hudStrip, kPanelBg);
+        fillRect({layout.hudStrip.x, layout.hudStrip.y + layout.hudStrip.h - 2.0f,
+                  layout.hudStrip.w, 2.0f}, kPanelBorder);
+
+        const float pad = std::max(4.0f, 6.0f * layout.uiScale);
+        const float border = std::max(1.0f, 1.5f * layout.uiScale);
+
+        // --- Cluster 1: Health Sun Meter + Character Icon & Lives ---
+        {
+            const Rect& box = layout.hudHealthLives;
+            fillRect(box, kPanelCard);
+            strokeRect(box, border, kPanelBorder);
+
+            // Top row: Character icon + lives count
+            const float iconSize = std::min(box.h * 0.42f, box.w * 0.26f);
+            DiscIconId charIcon = DiscIconId::CharMario;
+            if (hud.character == CharacterId::Luigi) charIcon = DiscIconId::CharLuigi;
+            else if (hud.character == CharacterId::Piantissimo) charIcon = DiscIconId::CharPiantissimo;
+            else if (hud.character == CharacterId::ShadowMario) charIcon = DiscIconId::CharShadowMario;
+
+            drawIcon(charIcon, {box.x + pad, box.y + pad * 0.7f, iconSize, iconSize},
+                     kTextPrimary, kEclipseGold);
+            const float livesFontH = std::max(10.0f, iconSize * 0.78f);
+            drawText(hud.livesText, box.x + pad + iconSize + pad * 0.6f,
+                     box.y + pad * 0.7f + (iconSize - livesFontH) * 0.5f,
+                     livesFontH, kTextPrimary);
+
+            // Bottom row: 8-segment Sunshine health bar
+            const float barX = box.x + pad;
+            const float barW = std::max(8.0f, box.w - 2.0f * pad);
+            const float barH = std::max(8.0f, box.h * 0.24f);
+            const float barY = box.y + box.h - pad - barH;
+            const float segGap = std::max(1.5f, 2.5f * layout.uiScale);
+            const float segW = std::max(2.0f, (barW - segGap * 7.0f) / 8.0f);
+            const Color activeHealth = (hud.health <= 2) ? kHealthLow
+                                     : (hud.health <= 4) ? kEclipseAmber
+                                                         : kHealthGreen;
+            for (int i = 0; i < hud.maxHealth; ++i) {
+                const Rect seg{barX + i * (segW + segGap), barY, segW, barH};
+                fillRect(seg, i < hud.health ? activeHealth : kTrackBg);
+            }
+        }
+
+        // --- Cluster 2: FLUDD / Character Ability Tank & Active Nozzle ---
+        {
+            const Rect& box = layout.hudAbility;
+            fillRect(box, kPanelCard);
+            strokeRect(box, border, kPanelBorder);
+
+            const float titleH = std::max(10.0f, box.h * 0.22f);
+            Color accent = kFluddCyan;
+            if (hud.character == CharacterId::ShadowMario && !hud.usingFludd) accent = kShadowPurple;
+            else if (hud.nozzle == NozzleKind::Rocket) accent = kRedCoinTint;
+            else if (hud.nozzle == NozzleKind::Turbo) accent = kEclipseAmber;
+
+            drawText(hud.abilityLabel, box.x + pad, box.y + pad * 0.8f, titleH, accent);
+
+            // Water / Ability tank gauge
+            const float tankX = box.x + pad;
+            const float tankW = std::max(8.0f, box.w - 2.0f * pad);
+            const float tankH = std::max(10.0f, box.h * 0.30f);
+            const float tankY = box.y + box.h - pad - tankH;
+            fillRect({tankX, tankY, tankW, tankH}, kTrackBg);
+            fillRect({tankX + 1.0f, tankY + 1.0f,
+                      std::max(0.0f, (tankW - 2.0f) * hud.abilityRatio),
+                      std::max(1.0f, tankH - 2.0f)},
+                     accent);
+            strokeRect({tankX, tankY, tankW, tankH}, 1.0f, kPanelBorder);
+
+            char pctBuf[16];
+            std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", static_cast<int>(hud.abilityRatio * 100.0f + 0.5f));
+            const float pctH = std::max(9.0f, titleH * 0.85f);
+            const float pctW = measureTextWidth(pctBuf, pctH);
+            drawText(pctBuf, box.x + box.w - pad - pctW, box.y + pad * 0.8f, pctH, kTextMuted);
+        }
+
+        // --- Cluster 3: Yellow Coins + Active Red Coins ---
+        {
+            const Rect& box = layout.hudCoins;
+            fillRect(box, kPanelCard);
+            strokeRect(box, border, kPanelBorder);
+
+            const float iconSize = std::min(box.h * 0.36f, box.w * 0.26f);
+            const float textH = std::max(10.0f, iconSize * 0.85f);
+            const float row1Y = box.y + pad * 0.7f;
+            drawIcon(DiscIconId::Coin, {box.x + pad, row1Y, iconSize, iconSize},
+                     kTextPrimary, kEclipseGold);
+            drawText(hud.coinsText, box.x + pad + iconSize + pad * 0.5f,
+                     row1Y + (iconSize - textH) * 0.5f, textH, kEclipseGold);
+
+            if (hud.showRedCoins) {
+                const float row2Y = box.y + box.h - pad * 0.7f - iconSize;
+                drawIcon(DiscIconId::Coin, {box.x + pad, row2Y, iconSize, iconSize},
+                         kRedCoinTint, kRedCoinTint);
+                drawText(hud.redCoinsText, box.x + pad + iconSize + pad * 0.5f,
+                         row2Y + (iconSize - textH) * 0.5f, textH, kRedCoinTint);
+            } else {
+                const float subH = std::max(9.0f, box.h * 0.18f);
+                drawText("COINS", box.x + pad, box.y + box.h - pad - subH, subH, kTextMuted);
+            }
+        }
+
+        // --- Cluster 4: Stage Shines/Blue Coins & Eclipse 240/420 Totals ---
+        {
+            const Rect& box = layout.hudTotals;
+            fillRect(box, kPanelCard);
+            if (iconTex[static_cast<size_t>(DiscIconId::BrushStroke)] != 0) {
+                setTexture(iconTex[static_cast<size_t>(DiscIconId::BrushStroke)]);
+                pushQuad(box.x + 2.0f, box.y + 2.0f, box.w - 4.0f, box.h - 4.0f,
+                         0.0f, 0.0f, 1.0f, 1.0f, rgbaHex(0x2A3970, 0.35f));
+            }
+            strokeRect(box, border, kEclipseGold);
+
+            const float iconSize = std::min(box.h * 0.35f, box.w * 0.18f);
+            const float mainH = std::max(10.0f, iconSize * 0.82f);
+            const float subH = std::max(9.0f, mainH * 0.78f);
+
+            // Row 1: Shines (Total X/240 + Stage got/total)
+            const float r1Y = box.y + pad * 0.65f;
+            drawIcon(DiscIconId::Shine, {box.x + pad, r1Y, iconSize, iconSize},
+                     kTextPrimary, kEclipseGold);
+            drawText(hud.totalShinesText, box.x + pad + iconSize + pad * 0.5f,
+                     r1Y + (iconSize - mainH) * 0.5f, mainH, kEclipseGold);
+            if (hud.stageShineTotal > 0) {
+                const float stW = measureTextWidth(hud.stageShinesText, subH);
+                drawText(hud.stageShinesText, box.x + box.w - pad - stW,
+                         r1Y + (iconSize - subH) * 0.5f, subH, kTextMuted);
+            }
+
+            // Row 2: Blue Coins (Total Y/420 + Stage got/total)
+            const float r2Y = box.y + box.h - pad * 0.65f - iconSize;
+            drawIcon(DiscIconId::BlueCoin, {box.x + pad, r2Y, iconSize, iconSize},
+                     kTextPrimary, kBlueCoinTint);
+            drawText(hud.totalBlueCoinsText, box.x + pad + iconSize + pad * 0.5f,
+                     r2Y + (iconSize - mainH) * 0.5f, mainH, kBlueCoinTint);
+            if (hud.stageBlueTotal > 0) {
+                const float sbW = measureTextWidth(hud.stageBlueCoinsText, subH);
+                drawText(hud.stageBlueCoinsText, box.x + box.w - pad - sbW,
+                         r2Y + (iconSize - subH) * 0.5f, subH, kTextMuted);
+            }
+        }
+    }
+
+    void drawContentPane(const CompanionLayout& layout,
+                         const CompanionSnapshot& snap,
+                         const HudStripModel& hud,
+                         CompanionTab activeTab) {
+        const float pad = std::max(8.0f, 12.0f * layout.uiScale);
+        const Rect card{
+            layout.content.x + pad,
+            layout.content.y + pad * 0.5f,
+            std::max(16.0f, layout.content.w - 2.0f * pad),
+            std::max(16.0f, layout.content.h - pad),
+        };
+        fillRect(card, kPanelBg);
+        strokeRect(card, std::max(1.0f, 1.5f * layout.uiScale), kPanelBorder);
+
+        const float titleH = std::max(14.0f, 20.0f * layout.uiScale);
+        const float bodyH = std::max(11.0f, 14.0f * layout.uiScale);
+
+        // Context-aware overrides on Boot, Title, and File Select.
+        if (snap.phase == GamePhase::Boot || snap.phase == GamePhase::Title) {
+            const float iconSize = std::min(card.w, card.h) * 0.22f;
+            drawIcon(DiscIconId::Shine,
+                     {card.x + (card.w - iconSize) * 0.5f, card.y + card.h * 0.22f, iconSize, iconSize},
+                     kTextPrimary, kEclipseGold);
+            drawTextCentered("SUPER MARIO ECLIPSE DS",
+                             {card.x, card.y + card.h * 0.50f, card.w, titleH * 1.4f},
+                             titleH, kEclipseGold);
+            drawTextCentered(phaseLabel(snap.phase),
+                             {card.x, card.y + card.h * 0.64f, card.w, bodyH * 1.4f},
+                             bodyH, kTextMuted);
+            return;
+        }
+
+        if (snap.phase == GamePhase::FileSelect) {
+            drawText("SAVE FILE SUMMARY", card.x + pad, card.y + pad, titleH, kEclipseGold);
+            const float slotGap = pad * 0.7f;
+            const float slotTop = card.y + pad + titleH + pad;
+            const float slotH = std::max(24.0f, (card.y + card.h - pad - slotTop - 2.0f * slotGap) / 3.0f);
+            for (size_t i = 0; i < kSaveSlotCount; ++i) {
+                const Rect slotRect{card.x + pad, slotTop + i * (slotH + slotGap),
+                                    card.w - 2.0f * pad, slotH};
+                fillRect(slotRect, kPanelCard);
+                strokeRect(slotRect, 1.5f, kPanelBorder);
+                char line[96];
+                if (snap.saveSlots[i].present) {
+                    std::snprintf(line, sizeof(line), "FILE %u   SHINES %u/240   BLUE %u/420",
+                                  static_cast<unsigned>(i + 1),
+                                  static_cast<unsigned>(snap.saveSlots[i].totalShines),
+                                  static_cast<unsigned>(snap.saveSlots[i].totalBlueCoins));
+                } else {
+                    std::snprintf(line, sizeof(line), "FILE %u   NEW ADVENTURE",
+                                  static_cast<unsigned>(i + 1));
+                }
+                drawText(line, slotRect.x + pad, slotRect.y + (slotRect.h - bodyH) * 0.5f,
+                         bodyH, kTextPrimary);
+            }
+            return;
+        }
+
+        // Gameplay / Pause / Episode Select tab shells (ready for Tickets 04-06).
+        const char* tabTitle = (activeTab == CompanionTab::Map)       ? "STAGE MAP"
+                             : (activeTab == CompanionTab::Tracker)   ? "ECLIPSE TRACKER (240 / 420)"
+                                                                      : "QUICK DECK";
+        drawText(tabTitle, card.x + pad, card.y + pad, titleH, kEclipseGold);
+
+        const std::string stageTitle = snap.stageName[0] != '\0'
+            ? std::string(snap.stageName)
+            : ("STAGE " + std::to_string(snap.stageId));
+        drawText(stageTitle, card.x + pad, card.y + pad + titleH + pad * 0.6f, bodyH, kTextPrimary);
+
+        if (activeTab == CompanionTab::Map) {
+            char posBuf[96];
+            std::snprintf(posBuf, sizeof(posBuf), "POS X:%d  Y:%d  Z:%d   EP:%u",
+                          static_cast<int>(snap.playerX),
+                          static_cast<int>(snap.playerY),
+                          static_cast<int>(snap.playerZ),
+                          static_cast<unsigned>(snap.episodeId));
+            drawText(posBuf, card.x + pad, card.y + pad + titleH + bodyH * 2.1f, bodyH * 0.92f, kFluddCyan);
+
+            // Stylized radar preview grid + live heading dot until Ticket 05 map baker attaches.
+            const Rect mapBox{
+                card.x + pad,
+                card.y + pad + titleH + bodyH * 3.6f,
+                std::max(24.0f, card.w - 2.0f * pad),
+                std::max(24.0f, card.y + card.h - pad - (card.y + pad + titleH + bodyH * 3.6f)),
+            };
+            fillRect(mapBox, kTrackBg);
+            strokeRect(mapBox, 1.0f, kPanelBorder);
+            const float cx = mapBox.x + mapBox.w * 0.5f;
+            const float cy = mapBox.y + mapBox.h * 0.5f;
+            fillRect({mapBox.x, cy - 0.5f, mapBox.w, 1.0f}, rgbaHex(0x2B3863, 0.45f));
+            fillRect({cx - 0.5f, mapBox.y, 1.0f, mapBox.h}, rgbaHex(0x2B3863, 0.45f));
+            const float marker = std::max(6.0f, 10.0f * layout.uiScale);
+            fillRect({cx - marker * 0.5f, cy - marker * 0.5f, marker, marker}, kEclipseGold);
+            const float dirX = std::sin(snap.playerYawRad) * marker * 1.3f;
+            const float dirY = std::cos(snap.playerYawRad) * marker * 1.3f;
+            fillRect({cx + dirX - marker * 0.25f, cy + dirY - marker * 0.25f,
+                      marker * 0.5f, marker * 0.5f}, kFluddCyan);
+        } else if (activeTab == CompanionTab::Tracker) {
+            const float barX = card.x + pad;
+            const float barW = std::max(24.0f, card.w - 2.0f * pad);
+            const float barH = std::max(14.0f, 20.0f * layout.uiScale);
+            const float y1 = card.y + pad + titleH + bodyH * 2.5f;
+            drawText("SHINES: " + hud.totalShinesText, barX, y1, bodyH, kEclipseGold);
+            fillRect({barX, y1 + bodyH + 6.0f, barW, barH}, kTrackBg);
+            fillRect({barX, y1 + bodyH + 6.0f,
+                      barW * (static_cast<float>(hud.totalShines) / static_cast<float>(kEclipseTotalShines)),
+                      barH}, kEclipseGold);
+
+            const float y2 = y1 + bodyH + barH + pad * 1.8f;
+            drawText("BLUE COINS: " + hud.totalBlueCoinsText, barX, y2, bodyH, kBlueCoinTint);
+            fillRect({barX, y2 + bodyH + 6.0f, barW, barH}, kTrackBg);
+            fillRect({barX, y2 + bodyH + 6.0f,
+                      barW * (static_cast<float>(hud.totalBlueCoins) / static_cast<float>(kEclipseTotalBlueCoins)),
+                      barH}, kBlueCoinTint);
+        } else {
+            const std::string hudModeStr = (snap.effectiveTopHud == TopHudMode::CleanTop)
+                ? "TOP HUD: CLEAN TOP (WII U)"
+                : "TOP HUD: CLASSIC TOP (3DS)";
+            drawText(hudModeStr, card.x + pad, card.y + pad + titleH + bodyH * 2.5f, bodyH, kFluddCyan);
+            drawText("CHARACTER: " + hud.characterName, card.x + pad,
+                     card.y + pad + titleH + bodyH * 4.2f, bodyH, kTextPrimary);
+        }
+    }
+
+    void drawTabBar(const CompanionLayout& layout, CompanionTab activeTab) {
+        fillRect(layout.tabBar, kTabBg);
+        fillRect({layout.tabBar.x, layout.tabBar.y, layout.tabBar.w, 2.0f}, kPanelBorder);
+
+        const float fontH = std::max(11.0f, layout.tabMap.h * 0.34f);
+        struct TabDef {
+            Rect rect;
+            const char* label;
+            bool active;
+            Color accent;
+        };
+        const TabDef tabs[4] = {
+            {layout.tabMap, "MAP", activeTab == CompanionTab::Map, kEclipseGold},
+            {layout.tabTracker, "TRACKER", activeTab == CompanionTab::Tracker, kEclipseGold},
+            {layout.tabQuickDeck, "DECK", activeTab == CompanionTab::QuickDeck, kEclipseGold},
+            {layout.tabOledOff, "OLED", false, kTextMuted},
+        };
+        for (const auto& t : tabs) {
+            fillRect(t.rect, t.active ? kTabActiveBg : kPanelCard);
+            strokeRect(t.rect, t.active ? 2.0f : 1.0f, t.active ? t.accent : kPanelBorder);
+            if (t.active) {
+                fillRect({t.rect.x + 6.0f, t.rect.y + t.rect.h - 4.0f,
+                          std::max(2.0f, t.rect.w - 12.0f), 3.0f}, t.accent);
+            }
+            drawTextCentered(t.label, t.rect, fontH, t.active ? t.accent : kTextPrimary);
+        }
+    }
+};
+
+CompanionRenderer::CompanionRenderer() : impl_(new Impl()) {}
+
+CompanionRenderer::~CompanionRenderer() {
+    shutdown();
+    delete impl_;
+    impl_ = nullptr;
+}
+
+bool CompanionRenderer::init(GlGetProcFn getProc) {
+    if (!getProc) return false;
+    if (impl_->initialized) return true;
+
+    GlProcs& g = impl_->gl;
+    bool ok = true;
+    ok &= loadProc(getProc, "glViewport", g.Viewport);
+    ok &= loadProc(getProc, "glClearColor", g.ClearColor);
+    ok &= loadProc(getProc, "glClear", g.Clear);
+    ok &= loadProc(getProc, "glEnable", g.Enable);
+    ok &= loadProc(getProc, "glDisable", g.Disable);
+    ok &= loadProc(getProc, "glBlendFunc", g.BlendFunc);
+    ok &= loadProc(getProc, "glCreateShader", g.CreateShader);
+    ok &= loadProc(getProc, "glShaderSource", g.ShaderSource);
+    ok &= loadProc(getProc, "glCompileShader", g.CompileShader);
+    ok &= loadProc(getProc, "glGetShaderiv", g.GetShaderiv);
+    ok &= loadProc(getProc, "glGetShaderInfoLog", g.GetShaderInfoLog);
+    ok &= loadProc(getProc, "glDeleteShader", g.DeleteShader);
+    ok &= loadProc(getProc, "glCreateProgram", g.CreateProgram);
+    ok &= loadProc(getProc, "glAttachShader", g.AttachShader);
+    ok &= loadProc(getProc, "glLinkProgram", g.LinkProgram);
+    ok &= loadProc(getProc, "glGetProgramiv", g.GetProgramiv);
+    ok &= loadProc(getProc, "glGetProgramInfoLog", g.GetProgramInfoLog);
+    ok &= loadProc(getProc, "glUseProgram", g.UseProgram);
+    ok &= loadProc(getProc, "glDeleteProgram", g.DeleteProgram);
+    ok &= loadProc(getProc, "glGetUniformLocation", g.GetUniformLocation);
+    ok &= loadProc(getProc, "glUniform2f", g.Uniform2f);
+    ok &= loadProc(getProc, "glUniform1i", g.Uniform1i);
+    ok &= loadProc(getProc, "glGenVertexArrays", g.GenVertexArrays);
+    ok &= loadProc(getProc, "glBindVertexArray", g.BindVertexArray);
+    ok &= loadProc(getProc, "glDeleteVertexArrays", g.DeleteVertexArrays);
+    ok &= loadProc(getProc, "glGenBuffers", g.GenBuffers);
+    ok &= loadProc(getProc, "glBindBuffer", g.BindBuffer);
+    ok &= loadProc(getProc, "glBufferData", g.BufferData);
+    ok &= loadProc(getProc, "glDeleteBuffers", g.DeleteBuffers);
+    ok &= loadProc(getProc, "glEnableVertexAttribArray", g.EnableVertexAttribArray);
+    ok &= loadProc(getProc, "glVertexAttribPointer", g.VertexAttribPointer);
+    ok &= loadProc(getProc, "glGenTextures", g.GenTextures);
+    ok &= loadProc(getProc, "glBindTexture", g.BindTexture);
+    ok &= loadProc(getProc, "glTexParameteri", g.TexParameteri);
+    ok &= loadProc(getProc, "glTexImage2D", g.TexImage2D);
+    ok &= loadProc(getProc, "glActiveTexture", g.ActiveTexture);
+    ok &= loadProc(getProc, "glDeleteTextures", g.DeleteTextures);
+    ok &= loadProc(getProc, "glDrawArrays", g.DrawArrays);
+    if (!ok) {
+        std::fprintf(stderr, "[eclipse-ds] failed to resolve required GL 3.3 / GLES 3.1 functions\n");
+        return false;
+    }
+
+#if defined(__ANDROID__) || defined(ECLIPSE_DS_GLES)
+    static const char* kVertSrc =
+        "#version 310 es\n"
+        "layout(location = 0) in vec2 aPos;\n"
+        "layout(location = 1) in vec2 aUv;\n"
+        "layout(location = 2) in vec4 aCol;\n"
+        "uniform vec2 uScreen;\n"
+        "out vec2 vUv;\n"
+        "out vec4 vCol;\n"
+        "void main() {\n"
+        "  vec2 ndc = (aPos / uScreen) * 2.0 - 1.0;\n"
+        "  gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);\n"
+        "  vUv = aUv;\n"
+        "  vCol = aCol;\n"
+        "}\n";
+    static const char* kFragSrc =
+        "#version 310 es\n"
+        "precision mediump float;\n"
+        "in vec2 vUv;\n"
+        "in vec4 vCol;\n"
+        "uniform sampler2D uTex;\n"
+        "out vec4 oColor;\n"
+        "void main() {\n"
+        "  oColor = texture(uTex, vUv) * vCol;\n"
+        "}\n";
+#else
+    static const char* kVertSrc =
+        "#version 330 core\n"
+        "layout(location = 0) in vec2 aPos;\n"
+        "layout(location = 1) in vec2 aUv;\n"
+        "layout(location = 2) in vec4 aCol;\n"
+        "uniform vec2 uScreen;\n"
+        "out vec2 vUv;\n"
+        "out vec4 vCol;\n"
+        "void main() {\n"
+        "  vec2 ndc = (aPos / uScreen) * 2.0 - 1.0;\n"
+        "  gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);\n"
+        "  vUv = aUv;\n"
+        "  vCol = aCol;\n"
+        "}\n";
+    static const char* kFragSrc =
+        "#version 330 core\n"
+        "in vec2 vUv;\n"
+        "in vec4 vCol;\n"
+        "uniform sampler2D uTex;\n"
+        "out vec4 oColor;\n"
+        "void main() {\n"
+        "  oColor = texture(uTex, vUv) * vCol;\n"
+        "}\n";
+#endif
+
+    GLuint vs = impl_->compileShader(kGL_VERTEX_SHADER, kVertSrc);
+    GLuint fs = impl_->compileShader(kGL_FRAGMENT_SHADER, kFragSrc);
+    if (!vs || !fs) {
+        if (vs) g.DeleteShader(vs);
+        if (fs) g.DeleteShader(fs);
+        return false;
+    }
+
+    GLuint prog = g.CreateProgram();
+    g.AttachShader(prog, vs);
+    g.AttachShader(prog, fs);
+    g.LinkProgram(prog);
+    g.DeleteShader(vs);
+    g.DeleteShader(fs);
+
+    GLint linked = 0;
+    g.GetProgramiv(prog, kGL_LINK_STATUS, &linked);
+    if (!linked) {
+        char log[512] = {};
+        g.GetProgramInfoLog(prog, sizeof(log), nullptr, log);
+        std::fprintf(stderr, "[eclipse-ds] shader link failed: %s\n", log);
+        g.DeleteProgram(prog);
+        return false;
+    }
+
+    impl_->program = prog;
+    impl_->locScreenSize = g.GetUniformLocation(prog, "uScreen");
+    impl_->locTex = g.GetUniformLocation(prog, "uTex");
+
+    g.GenVertexArrays(1, &impl_->vao);
+    g.BindVertexArray(impl_->vao);
+    g.GenBuffers(1, &impl_->vbo);
+    g.BindBuffer(kGL_ARRAY_BUFFER, impl_->vbo);
+    g.EnableVertexAttribArray(0);
+    g.VertexAttribPointer(0, 2, kGL_FLOAT, kGL_FALSE, sizeof(Vertex),
+                          reinterpret_cast<const void*>(offsetof(Vertex, x)));
+    g.EnableVertexAttribArray(1);
+    g.VertexAttribPointer(1, 2, kGL_FLOAT, kGL_FALSE, sizeof(Vertex),
+                          reinterpret_cast<const void*>(offsetof(Vertex, u)));
+    g.EnableVertexAttribArray(2);
+    g.VertexAttribPointer(2, 4, kGL_FLOAT, kGL_FALSE, sizeof(Vertex),
+                          reinterpret_cast<const void*>(offsetof(Vertex, r)));
+    g.BindVertexArray(0);
+
+    static const uint8_t kWhitePixel[4] = {255, 255, 255, 255};
+    impl_->whiteTex = impl_->uploadRgbaTexture(0, 1, 1, kWhitePixel);
+    impl_->initialized = true;
+    return true;
+}
+
+void CompanionRenderer::shutdown() {
+    if (!impl_ || !impl_->initialized) return;
+    GlProcs& g = impl_->gl;
+    if (impl_->whiteTex) {
+        g.DeleteTextures(1, &impl_->whiteTex);
+        impl_->whiteTex = 0;
+    }
+    for (GLuint& t : impl_->iconTex) {
+        if (t) {
+            g.DeleteTextures(1, &t);
+            t = 0;
+        }
+    }
+    if (impl_->fontTex) {
+        g.DeleteTextures(1, &impl_->fontTex);
+        impl_->fontTex = 0;
+    }
+    if (impl_->vbo) {
+        g.DeleteBuffers(1, &impl_->vbo);
+        impl_->vbo = 0;
+    }
+    if (impl_->vao) {
+        g.DeleteVertexArrays(1, &impl_->vao);
+        impl_->vao = 0;
+    }
+    if (impl_->program) {
+        g.DeleteProgram(impl_->program);
+        impl_->program = 0;
+    }
+    impl_->hasFont = false;
+    impl_->uploadedAssetGen = 0;
+    impl_->initialized = false;
+}
+
+bool CompanionRenderer::isInitialized() const {
+    return impl_ && impl_->initialized;
+}
+
+void CompanionRenderer::render(int width, int height,
+                               const CompanionSnapshot& snapshot,
+                               const DiscAssetStore& assets) {
+    if (!impl_ || !impl_->initialized || width <= 0 || height <= 0) return;
+
+    GlProcs& g = impl_->gl;
+    g.Viewport(0, 0, width, height);
+    g.Disable(kGL_DEPTH_TEST);
+    g.Disable(kGL_SCISSOR_TEST);
+    g.Disable(kGL_CULL_FACE);
+
+    // Pure-black OLED Screen Off mode: zero pixels lit, tap anywhere to wake.
+    if (uiState_.oledOff) {
+        g.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        g.Clear(kGL_COLOR_BUFFER_BIT);
+        return;
+    }
+
+    impl_->syncDiscAssets(assets);
+
+    g.ClearColor(kBgOled.r, kBgOled.g, kBgOled.b, 1.0f);
+    g.Clear(kGL_COLOR_BUFFER_BIT);
+
+    g.Enable(kGL_BLEND);
+    g.BlendFunc(kGL_SRC_ALPHA, kGL_ONE_MINUS_SRC_ALPHA);
+    g.UseProgram(impl_->program);
+    g.Uniform2f(impl_->locScreenSize, static_cast<float>(width), static_cast<float>(height));
+    g.Uniform1i(impl_->locTex, 0);
+
+    impl_->batch.clear();
+    impl_->currentTex = impl_->whiteTex;
+
+    const CompanionLayout layout = computeCompanionLayout(width, height);
+    const HudStripModel hud = buildHudStripModel(snapshot);
+
+    impl_->drawHudStrip(layout, hud);
+    impl_->drawContentPane(layout, snapshot, hud, uiState_.activeTab);
+    impl_->drawTabBar(layout, uiState_.activeTab);
+
+    // Synchronize smooth dimming with top-screen fades and cutscenes.
+    if (hud.fadeAlpha > 0.01f) {
+        impl_->fillRect({0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)},
+                        {0.0f, 0.0f, 0.0f, hud.fadeAlpha * 0.85f});
+    }
+
+    impl_->flush();
+}
+
+bool CompanionRenderer::onTap(int width, int height, float x, float y, CompanionBridge& bridge) {
+    (void)bridge;
+    const CompanionLayout layout = computeCompanionLayout(width, height);
+    return uiState_.handleTap(layout, x, y);
+}
+
+}  // namespace eclipse_ds

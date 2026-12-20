@@ -1,0 +1,168 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -265,9 +265,13 @@
+     set(SMS_GX_EGL_INCLUDE /usr/include CACHE PATH "" FORCE)
+   endif()
+ endif()
++set(ECLIPSE_DS_COMPANION_DIR "" CACHE PATH "Path to Super Mario Eclipse DS shared companion library")
+ if(SMS_WITH_GX AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/platform/gx/CMakeLists.txt)
+   add_subdirectory(platform/gx)
+ endif()
++if(ECLIPSE_DS_COMPANION_DIR AND EXISTS ${ECLIPSE_DS_COMPANION_DIR}/CMakeLists.txt)
++  add_subdirectory(${ECLIPSE_DS_COMPANION_DIR} ${CMAKE_BINARY_DIR}/eclipse_ds_companion)
++endif()
+ 
+ add_library(sms_game STATIC ${SMS_DECOMP_CXX_SOURCES} ${SMS_DECOMP_C_SOURCES})
+ # Host THP decoders (the decomp's SDK decoder, patched; platform/thp).
+@@ -277,6 +281,11 @@
+ # The save state menu, drawn by the game in its pause menu with the game's
+ # own font and art, so it is built as game code (port_savestate_menu.h).
+ target_sources(sms_game PRIVATE ${SMS_PORT_SRC}/savestate_menu.cpp)
++if(TARGET eclipse_ds_companion)
++  target_sources(sms_game PRIVATE ${ECLIPSE_DS_COMPANION_DIR}/port_hooks/state_export.cpp)
++  target_include_directories(sms_game PRIVATE ${ECLIPSE_DS_COMPANION_DIR}/include ${ECLIPSE_DS_COMPANION_DIR}/port_hooks)
++  target_compile_definitions(sms_game PRIVATE ECLIPSE_DS_COMPANION=1)
++endif()
+ # port_include must stay ahead of the game headers: its dolphin/types.h
+ # overrides the decomp's (LP64 integer widths, weak AT_ADDRESS globals).
+ if(DEFINED SMS_CP932_ROOT)
+@@ -478,10 +487,16 @@
+     add_dependencies(sms sms_gx)
+   endif()
++  if(TARGET eclipse_ds_companion)
++    target_link_libraries(sms PRIVATE eclipse_ds_companion)
++  endif()
+ else()
+   target_link_libraries(sms PRIVATE -Wl,--whole-archive sms_game -Wl,--no-whole-archive Threads::Threads m ${CMAKE_DL_LIBS})
+   if(TARGET sms_gx)
+     target_link_libraries(sms PRIVATE -Wl,--whole-archive sms_gx -Wl,--no-whole-archive)
+   endif()
++  if(TARGET eclipse_ds_companion)
++    target_link_libraries(sms PRIVATE eclipse_ds_companion)
++  endif()
+ endif()
+ 
+ option(SMS_ECLIPSE "Build Super Mario Eclipse in (fetches its sources, see docs/ECLIPSE.md)" OFF)
+--- a/platform/gx/CMakeLists.txt
++++ b/platform/gx/CMakeLists.txt
+@@ -110,6 +110,11 @@
+     message(STATUS "sms_gx: SDL2 window support")
+     # The cheat menu (F9), the warp menu (F8) and the save state messages in the window.
+     target_sources(sms_gx PRIVATE src/gx_cheat_menu.cpp src/gx_warp_menu.cpp src/gx_savestate_overlay.cpp)
++    if(ECLIPSE_DS_COMPANION_DIR AND EXISTS ${ECLIPSE_DS_COMPANION_DIR}/port_hooks/desktop_window.cpp)
++        target_sources(sms_gx PRIVATE ${ECLIPSE_DS_COMPANION_DIR}/port_hooks/desktop_window.cpp)
++        target_include_directories(sms_gx PRIVATE ${ECLIPSE_DS_COMPANION_DIR}/include ${ECLIPSE_DS_COMPANION_DIR}/port_hooks)
++        target_compile_definitions(sms_gx PRIVATE ECLIPSE_DS_COMPANION=1)
++    endif()
+ else()
+     message(STATUS "sms_gx: SDL2 not found - no window support")
+ endif()
+--- a/platform/gx/src/gx_platform.cpp
++++ b/platform/gx/src/gx_platform.cpp
+@@ -11,6 +11,9 @@
+ #include "gx_glthread.h"
+ #include "gx_window_layout.h"
+ #include "sms_gx/gx_pc.h"
++#ifdef ECLIPSE_DS_COMPANION
++#include "desktop_window.h"
++#endif
+ 
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -502,6 +505,9 @@
+ #endif
+     }, nullptr)) glt::installProxies();
+     else SDL_GL_MakeCurrent(s_window, s_glctx);
++#ifdef ECLIPSE_DS_COMPANION
++    eclipse_ds_desktop_init(s_window);
++#endif
+     return true;
+ }
+ 
+@@ -660,6 +666,9 @@
+ // GXPC_Shutdown: the GL thread ends and the context is current on the
+ // calling thread again, so the caller may destroy it.
+ void releaseGlThread() {
++#ifdef ECLIPSE_DS_COMPANION
++    eclipse_ds_desktop_shutdown();
++#endif
+     if (!glt::active()) return;
+ #ifdef SMS_GX_HAVE_SDL2
+     if (s_mode == MODE_WINDOW && s_window) {
+@@ -696,6 +705,10 @@
+         if (strcmp(a, "--headless") == 0) s_forceHeadless = 1;
+         else if (strcmp(a, "--window") == 0) s_forceHeadless = 0;
+         else if (strcmp(a, "--vsync") == 0) s_vsync = 1;
++#ifdef ECLIPSE_DS_COMPANION
++        else if (strcmp(a, "--dual-screen") == 0) eclipse_ds_desktop_set_enabled(1);
++        else if (strcmp(a, "--no-dual-screen") == 0) eclipse_ds_desktop_set_enabled(0);
++#endif
+         else if (strcmp(a, "--display-info") == 0) {  // for the launcher: what Windows reports for each display
+             GXPC_PrintDisplayInfo();
+             exit(0);
+@@ -855,6 +868,9 @@
+         s_presentCost += (s_lastPresent - s_presentCost) * 0.1;
+         GXPC_EndPresent();
+         sms_gx_pump_events();
++#ifdef ECLIPSE_DS_COMPANION
++        eclipse_ds_desktop_present();
++#endif
+     }
+ #else
+     (void)xfb;
+@@ -958,6 +974,9 @@
+     if (s_mode != MODE_WINDOW) return;
+     SDL_Event ev;
+     while (SDL_PollEvent(&ev)) {
++#ifdef ECLIPSE_DS_COMPANION
++        if (eclipse_ds_desktop_handle_event(&ev)) continue;
++#endif
+         if (!menuVisible()) noteInputDevice(ev);
+         switch (ev.type) {
+ #ifdef __ANDROID__
+--- /dev/null
++++ b/decomp-patches/zzzzz-eclipse-ds-01-frame.patch
+@@ -0,0 +1,21 @@
++Reason: eclipse-ds: export CompanionSnapshot and drain CompanionCommand once per game frame
++--- a/src/System/Application.cpp
+++++ b/src/System/Application.cpp
++@@ -998,5 +998,8 @@
++ #include "port_savestate.h"
++ #include "port_savestate_menu.h"
+++#ifdef ECLIPSE_DS_COMPANION
+++#include "state_export.h"
+++#endif
++ #include <Camera/Camera.hpp>
++ #include <GC2D/GCConsole2.hpp>
++ #include <Player/Mario.hpp>
++@@ -1282,5 +1285,8 @@
++ #ifdef TARGET_PC
++ 		ApplicationSaveStateFrame(this);
+++#ifdef ECLIPSE_DS_COMPANION
+++		eclipse_ds_game_frame(this);
+++#endif
++ #endif
++ 		mDisplay->startRendering();
++ 
+--- a/platform/mods/eclipse/mods-port.patch
++++ b/platform/mods/eclipse/mods-port.patch
+@@ -1092,3 +1092,19 @@
+                                         *(u32 **)(anmSound + bckId), 1, 0.0f);
+          if (yoshi->mActor->mBckInfo) {
+              yoshi->mActor->mBckInfo->setMotionBlendRatio(0.0f);
++--- a/eclipse/src/globals.cpp
+++++ b/eclipse/src/globals.cpp
++@@ -7,3 +7,15 @@
++     SME::CharacterID::SHADOW_MARIO};
++ 
++ bool SME::TGlobals::sIsFreePlay;
+++
+++extern "C" __attribute__((visibility("default"))) u8 eclipse_ds_get_active_character() {
+++    return static_cast<u8>(SME::TGlobals::sCharacterIDList[0]);
+++}
+++
+++extern "C" __attribute__((visibility("default"))) void eclipse_ds_set_active_character(u8 id) {
+++    if (id <= static_cast<u8>(SME::CharacterID::SHADOW_MARIO)) {
+++        SME::TGlobals::sCharacterIDList[0] = static_cast<SME::CharacterID>(id);
+++    }
+++}

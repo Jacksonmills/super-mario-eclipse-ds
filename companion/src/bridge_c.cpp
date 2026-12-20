@@ -1,0 +1,163 @@
+#include "eclipse_ds/bridge_c.h"
+#include "eclipse_ds/bridge.h"
+#include "eclipse_ds/disc_assets.h"
+
+#include <algorithm>
+#include <cstring>
+
+extern "C" {
+
+void eclipse_ds_publish_snapshot_raw(const struct EclipseDsSnapshotRaw* raw) {
+    if (!raw) {
+        return;
+    }
+    eclipse_ds::CompanionBridge& bridge = eclipse_ds::globalBridge();
+    eclipse_ds::CompanionSnapshot snap{};
+    snap.phase = static_cast<eclipse_ds::GamePhase>(raw->phase);
+    snap.fadeAlpha = raw->fadeAlpha;
+    snap.stageId = raw->stageId;
+    snap.episodeId = raw->episodeId;
+    snap.activeCharacter = raw->activeCharacter;
+    snap.unlockedCharMask = raw->unlockedCharMask;
+    snap.playerX = raw->playerX;
+    snap.playerY = raw->playerY;
+    snap.playerZ = raw->playerZ;
+    snap.playerYawRad = raw->playerYawRad;
+    snap.health = raw->health;
+    snap.lives = raw->lives;
+    snap.coins = raw->coins;
+    snap.redCoins = raw->redCoins;
+    snap.redCoinsActive = raw->redCoinsActive != 0;
+    snap.currentNozzle = raw->currentNozzle;
+    snap.secondaryNozzle = raw->secondaryNozzle;
+    snap.fluddWaterRatio = raw->fluddWaterRatio;
+    snap.hasFludd = raw->hasFludd != 0;
+    snap.abilityChargeRatio = raw->abilityChargeRatio;
+    snap.abilityCount = raw->abilityCount;
+    std::memcpy(snap.shineBits, raw->shineBits, sizeof(snap.shineBits));
+    std::memcpy(snap.blueCoinBits, raw->blueCoinBits, sizeof(snap.blueCoinBits));
+    snap.stageShineGot = raw->stageShineGot;
+    snap.stageShineTotal = raw->stageShineTotal;
+    snap.stageBlueGot = raw->stageBlueGot;
+    snap.stageBlueTotal = raw->stageBlueTotal;
+    snap.totalShines = raw->totalShines;
+    snap.totalBlueCoins = raw->totalBlueCoins;
+    snap.secondaryDisplayActive = bridge.isSecondaryDisplayActive();
+    snap.effectiveTopHud = eclipse_ds::resolveEffectiveTopHud(
+        bridge.requestedTopHudMode(), snap.secondaryDisplayActive);
+
+    const uint16_t pinCount = std::min<uint16_t>(raw->pinCount, static_cast<uint16_t>(eclipse_ds::kMaxStagePins));
+    snap.pinCount = pinCount;
+    for (uint16_t i = 0; i < pinCount; ++i) {
+        snap.pins[i].x = raw->pins[i].x;
+        snap.pins[i].y = raw->pins[i].y;
+        snap.pins[i].z = raw->pins[i].z;
+        snap.pins[i].flagId = raw->pins[i].flagId;
+        snap.pins[i].kind = raw->pins[i].kind;
+        snap.pins[i].collected = raw->pins[i].collected != 0;
+    }
+
+    for (size_t i = 0; i < eclipse_ds::kSaveSlotCount; ++i) {
+        snap.saveSlots[i].present = raw->saveSlots[i].present != 0;
+        snap.saveSlots[i].totalShines = raw->saveSlots[i].totalShines;
+        snap.saveSlots[i].totalBlueCoins = raw->saveSlots[i].totalBlueCoins;
+        snap.saveSlots[i].unlockedCharMask = raw->saveSlots[i].unlockedCharMask;
+    }
+
+    std::memcpy(snap.stageName, raw->stageName, sizeof(snap.stageName));
+    snap.stageName[sizeof(snap.stageName) - 1] = '\0';
+    std::memcpy(snap.episodeName, raw->episodeName, sizeof(snap.episodeName));
+    snap.episodeName[sizeof(snap.episodeName) - 1] = '\0';
+
+    bridge.publishSnapshot(snap);
+}
+
+int eclipse_ds_pop_command_raw(uint8_t* outType, int32_t* outArg0) {
+    eclipse_ds::CompanionCommand cmd{};
+    if (!eclipse_ds::globalBridge().popCommand(cmd)) {
+        return 0;
+    }
+    if (outType) {
+        *outType = static_cast<uint8_t>(cmd.type);
+    }
+    if (outArg0) {
+        *outArg0 = cmd.arg0;
+    }
+    return 1;
+}
+
+int eclipse_ds_is_secondary_display_active(void) {
+    return eclipse_ds::globalBridge().isSecondaryDisplayActive() ? 1 : 0;
+}
+
+uint8_t eclipse_ds_get_effective_top_hud(void) {
+    const eclipse_ds::CompanionBridge& bridge = eclipse_ds::globalBridge();
+    return static_cast<uint8_t>(
+        eclipse_ds::resolveEffectiveTopHud(bridge.requestedTopHudMode(),
+                                           bridge.isSecondaryDisplayActive()));
+}
+
+void eclipse_ds_submit_disc_icon_timg(uint8_t iconId, const void* resTimg, uint32_t maxBytes) {
+    if (!resTimg || iconId >= static_cast<uint8_t>(eclipse_ds::DiscIconId::Count)) {
+        return;
+    }
+    eclipse_ds::RgbaImage decoded;
+    if (eclipse_ds::decodeResTimg(resTimg, maxBytes, decoded)) {
+        eclipse_ds::globalDiscAssets().setIcon(static_cast<eclipse_ds::DiscIconId>(iconId), decoded);
+    }
+}
+
+int eclipse_ds_has_disc_icon(uint8_t iconId) {
+    if (iconId >= static_cast<uint8_t>(eclipse_ds::DiscIconId::Count)) {
+        return 0;
+    }
+    return eclipse_ds::globalDiscAssets().hasIcon(static_cast<eclipse_ds::DiscIconId>(iconId)) ? 1 : 0;
+}
+
+int eclipse_ds_has_disc_font(void) {
+    return eclipse_ds::globalDiscAssets().hasFontAtlas() ? 1 : 0;
+}
+
+void eclipse_ds_submit_disc_font_rgba(uint32_t atlasW,
+                                      uint32_t atlasH,
+                                      const uint8_t* rgba,
+                                      float cellW,
+                                      float cellH,
+                                      float ascent,
+                                      float lineHeight,
+                                      const float* glyphRects6x95) {
+    if (!rgba || !glyphRects6x95 || atlasW == 0 || atlasH == 0) {
+        return;
+    }
+    eclipse_ds::DiscFontAtlas font;
+    font.atlas.width = atlasW;
+    font.atlas.height = atlasH;
+    const size_t bytes = static_cast<size_t>(atlasW) * atlasH * 4u;
+    font.atlas.rgba.assign(rgba, rgba + bytes);
+    font.cellWidth = cellW;
+    font.cellHeight = cellH;
+    font.ascent = ascent;
+    font.lineHeight = lineHeight;
+    for (size_t i = 0; i < font.glyphs.size(); ++i) {
+        const float* g = glyphRects6x95 + i * 6u;
+        font.glyphs[i].u0 = g[0];
+        font.glyphs[i].v0 = g[1];
+        font.glyphs[i].u1 = g[2];
+        font.glyphs[i].v1 = g[3];
+        font.glyphs[i].leftBearing = g[4];
+        font.glyphs[i].advance = g[5];
+        font.glyphs[i].valid = (g[2] > g[0] && g[3] > g[1]);
+    }
+    eclipse_ds::globalDiscAssets().setFontAtlas(font);
+}
+
+int eclipse_ds_decode_gc_texture_raw(const uint8_t* src,
+                                     uint32_t srcBytes,
+                                     uint32_t fmt,
+                                     uint32_t width,
+                                     uint32_t height,
+                                     uint8_t* outRgba) {
+    return eclipse_ds::decodeGcTexture(src, srcBytes, fmt, width, height, nullptr, 0, 0, outRgba) ? 1 : 0;
+}
+
+}  // extern "C"
