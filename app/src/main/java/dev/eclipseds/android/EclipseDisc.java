@@ -25,8 +25,8 @@ final class EclipseDisc {
     static final String PATCH = "patches/v1.1.0.xdelta";
     static final long PATCH_SIZE = 1191516980L;
     // The North American disc Eclipse's own patcher requires, and what it makes of it.
-    static final String SOURCE_MD5 = "0c6d2edae9fdf40dfc410ff1623e4119", RESULT_MD5 = "caa546309e0443f7b47632b040a250d7";
-    static final long RESULT_SIZE = 1459978240L;
+    static final String SOURCE_MD5 = DiscImage.SUNSHINE_US_REV0_MD5, RESULT_MD5 = DiscImage.ECLIPSE_V110_MD5;
+    static final long RESULT_SIZE = DiscImage.STANDARD_GC_ISO_SIZE;
 
     private final File sunshine, eclipse, downloads;
     private volatile boolean stopped;
@@ -76,8 +76,8 @@ final class EclipseDisc {
                 }
             });
             progress.update("Checking the patched disc…");
-            if (!RESULT_MD5.equals(TexturePack.md5(part)))
-                throw new IOException("The patched disc is not the expected one. Import your Super Mario Sunshine disc image again.");
+            if (DiscImage.verifyFile(part, DiscImage.DEFAULT) != DiscImage.Kind.ECLIPSE_V110)
+                throw new IOException("The patched disc is not Super Mario Eclipse v1.1.0 (GMSE04).");
             Files.move(part.toPath(), eclipse.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } finally { part.delete(); }
         // Neither is needed to play, and together they take 2.2 GB.

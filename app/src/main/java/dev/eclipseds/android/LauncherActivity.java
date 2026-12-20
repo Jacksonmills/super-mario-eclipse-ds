@@ -1,6 +1,7 @@
 package dev.eclipseds.android;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -24,15 +25,12 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.*;
 import java.io.*;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.zip.*;
 
 /**
  * The launcher, after the desktop SMS Launcher: the seaside art with one
@@ -41,7 +39,7 @@ import java.util.zip.*;
  * and saves private without storage permissions.
  */
 public class LauncherActivity extends Activity {
-    private static final int DISC = 1, IMPORT_SAVE = 2, EXPORT_SAVE = 3, EXPORT_LOG = 4;
+    private static final int DISC = 1, IMPORT_SAVE = 2, EXPORT_SAVE_ZIP = 3, EXPORT_LOG = 4, IMPORT_XDELTA = 5, EXPORT_SAVE_GCI = 6;
     private static final int GAMEPLAY = 0, CONTROLS = 1, GRAPHICS = 2, PERFORMANCE = 3, DATA = 4, ABOUT = 5;
     private static final String DISCORD = "https://discord.gg/97sVPsbxsY", SOURCE = "https://github.com/chasem-dev/sms-android";
     private static final Pattern PERCENT = Pattern.compile("(\\d+)%"), AMOUNT = Pattern.compile("([\\d.,]+) of ([\\d.,]+)");
@@ -49,19 +47,22 @@ public class LauncherActivity extends Activity {
     private Ui ui;
     private boolean busy;
     private SharedPreferences prefs;
+    private AppStorage storage;
     private File root, disc, card, game;
+    private DiscImporter discImporter;
     private TexturePack textures;
     private boolean hdWorking;
     // The Eclipse app's: the disc it is made from, and its download and patch.
     private EclipseDisc eclipse;
     private boolean eclipseWorking;
+    private String pendingGciExportName;
     // The language packs the game plays (its tools/mods/language-packs.json).
     private final List<LanguagePack> languages = new ArrayList<>();
 
     // The home screen
     private FrameLayout scene;
     private LinearLayout home, topBar, hero, statusBar, play, stepBox, taskBox, hints;
-    private TextView device, update, heroText, playLabel, stepLabel, stepText, stepLink, statusText, taskTitle, taskPercent, taskDetail, taskStop, notice;
+    private TextView device, update, heroText, playLabel, stepLabel, stepText, stepLink, stepLinkAlt, statusText, taskTitle, taskPercent, taskDetail, taskStop, notice;
     private ImageView playIcon;
     private View statusDot;
     private ProgressBar taskBar;
@@ -78,14 +79,18 @@ public class LauncherActivity extends Activity {
     private LinearLayout titleLine;
     private TextView rowDetail;
     private Switch hdSwitch;
-    private TextView hdBadge, hdDetail, hdButton, discDetail, discButton, languageDetail;
+    private TextView hdBadge, hdDetail, hdButton, discDetail, discButton, xdeltaDetail, xdeltaButton, languageDetail;
     private ProgressBar hdBar;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        root = getFilesDir(); disc = new File(root, "disc/game.iso");
-        card = new File(root, "saves/card-a"); game = new File(root, "game");
-        disc.getParentFile().mkdirs(); card.mkdirs(); game.mkdirs(); new File(game, "cache").mkdirs();
+        root = getFilesDir();
+        storage = new AppStorage(root);
+        storage.ensureDirectories();
+        disc = storage.eclipseDisc();
+        card = storage.cardDir();
+        game = storage.gameDir();
+        discImporter = new DiscImporter(storage.discDir());
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         textures = new TexturePack(game);
         if (BuildConfig.ECLIPSE) eclipse = new EclipseDisc(disc);
@@ -227,8 +232,15 @@ public class LauncherActivity extends Activity {
         stepLink.setBackground(ui.states(new GradientDrawable(), ui.round(0x26ffffff, 6), ui.round(0x26ffffff, 6, Color.WHITE, 2)));
         stepLink.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
         stepLink.setFocusable(true); stepLink.setClickable(true);
-        stepLink.setOnClickListener(v -> { if (!busy) pick(DISC); });
+        stepLink.setOnClickListener(v -> { if (!busy) pick(IMPORT_XDELTA); });
         stepBox.addView(stepLink, ui.margins(Ui.wrap(), -4, 6, 0, 0));
+        stepLinkAlt = ui.text("", 12, Ui.MIST, 600);
+        stepLinkAlt.setPaintFlags(stepLinkAlt.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+        stepLinkAlt.setBackground(ui.states(new GradientDrawable(), ui.round(0x26ffffff, 6), ui.round(0x26ffffff, 6, Color.WHITE, 2)));
+        stepLinkAlt.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
+        stepLinkAlt.setFocusable(true); stepLinkAlt.setClickable(true);
+        stepLinkAlt.setOnClickListener(v -> { if (!busy) pick(DISC); });
+        stepBox.addView(stepLinkAlt, ui.margins(Ui.wrap(), -4, 4, 0, 0));
         panel.addView(stepBox, Ui.fill());
 
         LinearLayout buttons = new LinearLayout(this);
@@ -618,18 +630,32 @@ public class LauncherActivity extends Activity {
     private View dataPage() {
         LinearLayout page = pageColumn();
         LinearLayout discs = section(page, "Game disc");
-        discButton = actionRow(discs, "Disc image", "", "Import", () -> pick(DISC));
+        discButton = actionRow(discs, "Disc image (GMSE04 or GMSE01)", "", "Import", () -> pick(DISC));
         discDetail = rowDetail; discDetail.setVisibility(View.VISIBLE);
+        xdeltaButton = actionRow(discs, "Local v1.1.0 .xdelta patch", "", "Select .xdelta", () -> {
+            if (!discImporter.needsPatch()) {
+                notice(discImporter.isReady()
+                    ? "Super Mario Eclipse (GMSE04) is already installed."
+                    : "Import a North American GMSE01 rev 0 Super Mario Sunshine ISO first.");
+                return;
+            }
+            pick(IMPORT_XDELTA);
+        });
+        xdeltaDetail = rowDetail; xdeltaDetail.setVisibility(View.VISIBLE);
         String saveName = "eclipse-ds";
-        LinearLayout saves = section(page, "Saves");
-        actionRow(saves, "Back up your save", "Saves a .zip of your memory card where you choose.",
-            "Export", () -> create(EXPORT_SAVE, "application/zip", saveName + "-save.zip"));
-        actionRow(saves, "Restore a backup", "Replaces your save with a backup .zip. The save it replaces is kept in a local backup.",
-            "Import", () -> pick(IMPORT_SAVE));
+        LinearLayout saves = section(page, "Save manager");
+        actionRow(saves, "Import Dolphin save (.gci)", "Imports a GMSE04 Dolphin .gci save into Slot A without altering your source file. Previous saves stay in a local backup.",
+            "Import .gci", () -> pick(IMPORT_SAVE));
+        actionRow(saves, "Export Dolphin save (.gci)", "Exports your Super Mario Eclipse save as a standard Dolphin .gci file.",
+            "Export .gci", this::beginExportGci);
+        actionRow(saves, "Back up memory card (card-a .zip)", "Exports all Slot A memory card files as a .zip backup.",
+            "Export .zip", () -> create(EXPORT_SAVE_ZIP, "application/zip", saveName + "-card-a.zip"));
+        actionRow(saves, "Restore memory card (card-a .zip)", "Restores a card-a .zip backup (or .gci save). Previous saves stay in a local backup.",
+            "Import .zip", () -> pick(IMPORT_SAVE));
         LinearLayout help = section(page, "Problems");
         actionRow(help, "Game log", "Saves the last game's log, to share when reporting a problem.",
             "Export", () -> create(EXPORT_LOG, "text/plain", saveName + "-game.log"));
-        TextView privacy = ui.text("Disc images and save backups are copied into the app's private storage; uninstalling removes them.", 12, Ui.MUTED, 500);
+        TextView privacy = ui.text("Disc images, cached maps, settings, and saves are stored privately and persist across app updates; uninstalling removes them.", 12, Ui.MUTED, 500);
         privacy.setLineSpacing(0, 1.2f);
         page.addView(privacy, ui.margins(Ui.fill(), 4, 0, 4, 0));
         return page;
@@ -684,8 +710,8 @@ public class LauncherActivity extends Activity {
 
     private void playAction() {
         if (busy) return;
-        if (disc.isFile()) launch();
-        else if (BuildConfig.ECLIPSE && eclipse.sunshineImported()) eclipseAction();
+        if (discImporter.isReady()) launch();
+        else if (BuildConfig.ECLIPSE && discImporter.needsPatch()) eclipseAction();
         else pick(DISC);
     }
     private void launch() {
@@ -746,41 +772,51 @@ public class LauncherActivity extends Activity {
         try (FileOutputStream out = new FileOutputStream(new File(game, "settings.txt"))) { out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
     }
     private void refresh() {
-        boolean ready = disc.isFile();
+        boolean ready = discImporter.isReady();
+        boolean needsPatch = BuildConfig.ECLIPSE && discImporter.needsPatch();
         long size = ready ? disc.length() / 1048576 : 0;
         stepBox.setVisibility(ready ? View.GONE : View.VISIBLE);
         playIcon.setVisibility(ready ? View.VISIBLE : View.GONE);
         if (ready) {
             heroText.setText("Ready when you are.");
             playLabel.setText("Play");
-            status("Ready to play · disc " + size + " MB", Ui.GOOD);
-        } else if (BuildConfig.ECLIPSE && eclipse.sunshineImported()) {
+            status("Ready to play · GMSE04 · " + size + " MB", Ui.GOOD);
+        } else if (needsPatch) {
             long partial = eclipse.partialBytes();
-            heroText.setText("Your Super Mario Sunshine disc is in. Download Super Mario Eclipse, and the launcher patches your copy.");
+            heroText.setText("Your North American Super Mario Sunshine disc (GMSE01) is staged. Apply the official Eclipse v1.1.0 .xdelta patch or download it to finish.");
             stepLabel.setText("Step 2 of 2");
             stepText.setText(partial > 0
-                ? "Continue the download · " + TexturePack.mb(partial) + " MB so far"
-                : "Download Super Mario Eclipse · about " + TexturePack.mb(EclipseDisc.SIZE) + " MB; allow "
-                    + (EclipseDisc.SIZE + EclipseDisc.RESULT_SIZE + (1L << 30) - 1) / (1L << 30) + " GB of free space");
-            stepLink.setText("Or import an Eclipse disc image made with Eclipse's own patcher");
+                ? "Continue downloading Eclipse v1.1.0 · " + TexturePack.mb(partial) + " MB so far"
+                : "Download Eclipse v1.1.0 (~" + TexturePack.mb(EclipseDisc.SIZE) + " MB; allow "
+                    + (EclipseDisc.SIZE + EclipseDisc.RESULT_SIZE + (1L << 30) - 1) / (1L << 30) + " GB free) or select your local v1.1.0 .xdelta patch");
+            stepLink.setText("Have v1.1.0.xdelta on this device? Select local .xdelta patch");
             stepLink.setVisibility(View.VISIBLE);
-            playLabel.setText(partial > 0 ? "Continue download" : "Download Eclipse");
-            status("Almost ready: download Super Mario Eclipse", Ui.SUN);
+            stepLinkAlt.setText("Or import a pre-patched GMSE04 Eclipse v1.1.0 ISO directly");
+            stepLinkAlt.setVisibility(View.VISIBLE);
+            playLabel.setText(partial > 0 ? "Continue download" : "Download & patch");
+            status("Almost ready: apply Eclipse v1.1.0 patch", Ui.SUN);
         } else {
-            heroText.setText(BuildConfig.ECLIPSE
-                ? "Import your Super Mario Sunshine disc, then download Super Mario Eclipse: the launcher patches your copy into Eclipse."
-                : "Import a disc image made from your own copy of the game to begin.");
-            stepLabel.setText(BuildConfig.ECLIPSE ? "Step 1 of 2" : "Setup");
-            stepText.setText("Import your US revision 0 Super Mario Sunshine disc image (ISO or GCM).");
-            stepLink.setText("Already have the Eclipse v1.1.0 disc image? Import it instead");
-            stepLink.setVisibility(BuildConfig.ECLIPSE ? View.VISIBLE : View.GONE);
+            heroText.setText("Import your pre-patched Super Mario Eclipse v1.1.0 ISO (GMSE04) to play immediately, or a vanilla US rev 0 GMSE01 ISO to patch on device.");
+            stepLabel.setText("Setup");
+            stepText.setText("Select a pre-patched GMSE04 v1.1.0 ISO (recommended — ready immediately), or a vanilla US rev 0 GMSE01 ISO.");
+            stepLink.setVisibility(View.GONE);
+            stepLinkAlt.setVisibility(View.GONE);
             playLabel.setText("Import disc image");
-            status("Import a disc image to begin", 0xff9fb3bc);
+            status("Import a GMSE04 v1.1.0 (or GMSE01 rev 0) disc image", 0xff9fb3bc);
         }
         discDetail.setText(ready
-            ? (BuildConfig.ECLIPSE ? "Super Mario Eclipse, made from your disc · " : "Super Mario Sunshine (US) · ") + size + " MB"
-            : BuildConfig.ECLIPSE && eclipse.sunshineImported() ? "Super Mario Sunshine (US), waiting for the Eclipse download" : "Not imported yet");
+            ? "Super Mario Eclipse v1.1.0 (GMSE04) · " + size + " MB"
+            : needsPatch ? "Vanilla Super Mario Sunshine (GMSE01 rev 0) staged — ready for v1.1.0 .xdelta patch"
+            : "Not imported yet — supports direct GMSE04 v1.1.0 ISO or GMSE01 rev 0 ISO");
         discButton.setText(ready ? "Replace" : "Import");
+        if (xdeltaDetail != null && xdeltaButton != null) {
+            xdeltaDetail.setText(needsPatch
+                ? "Select an official Super Mario Eclipse v1.1.0 .xdelta file to patch your staged GMSE01 disc offline."
+                : ready ? "Not needed — GMSE04 v1.1.0 disc is already installed."
+                : "Available after importing a vanilla US rev 0 GMSE01 ISO.");
+            xdeltaButton.setEnabled(needsPatch);
+            xdeltaButton.setAlpha(needsPatch ? 1f : 0.55f);
+        }
         refreshTextures();
         refreshLanguage();
     }
@@ -898,6 +934,44 @@ public class LauncherActivity extends Activity {
             });
         });
     }
+    private void beginExportGci() {
+        try {
+            List<SaveManager.CardEntry> entries = SaveManager.listEclipseEntries(card);
+            if (entries.isEmpty()) {
+                notice("No Super Mario Eclipse save found yet. Save in the game first.");
+                return;
+            }
+            if (entries.size() == 1) {
+                SaveManager.CardEntry only = entries.get(0);
+                pendingGciExportName = only.fileName;
+                create(EXPORT_SAVE_GCI, "application/octet-stream", only.gciFileName());
+                return;
+            }
+            // Show primary game save first so players can pick between game save and module settings.
+            entries.sort((a, b) -> {
+                boolean ap = SaveManager.PRIMARY_SAVE_FILENAME.equals(a.fileName);
+                boolean bp = SaveManager.PRIMARY_SAVE_FILENAME.equals(b.fileName);
+                if (ap != bp) return ap ? -1 : 1;
+                return a.fileName.compareTo(b.fileName);
+            });
+            String[] labels = new String[entries.size()];
+            for (int i = 0; i < entries.size(); i++) {
+                SaveManager.CardEntry e = entries.get(i);
+                labels[i] = e.fileName + " (" + e.blocks() + (e.blocks() == 1 ? " block)" : " blocks)");
+            }
+            new AlertDialog.Builder(this)
+                .setTitle("Export Dolphin .gci save")
+                .setItems(labels, (dialog, which) -> {
+                    SaveManager.CardEntry chosen = entries.get(which);
+                    pendingGciExportName = chosen.fileName;
+                    create(EXPORT_SAVE_GCI, "application/octet-stream", chosen.gciFileName());
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        } catch (IOException e) {
+            notice("Could not read memory card: " + e.getMessage());
+        }
+    }
     private void pick(int request) {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
         startActivityForResult(i, request);
@@ -909,15 +983,22 @@ public class LauncherActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
-        startTask(request == DISC ? "Importing your disc image" : request == IMPORT_SAVE ? "Restoring your save"
-            : request == EXPORT_SAVE ? "Backing up your save" : "Exporting the game log", null);
+        String taskLabel = request == DISC ? "Importing your disc image"
+            : request == IMPORT_XDELTA ? "Applying Eclipse v1.1.0 .xdelta patch"
+            : request == IMPORT_SAVE ? "Importing your save"
+            : request == EXPORT_SAVE_GCI ? "Exporting Dolphin .gci save"
+            : request == EXPORT_SAVE_ZIP ? "Backing up your memory card"
+            : "Exporting the game log";
+        startTask(taskLabel, null);
         taskProgress("Working… Keep the launcher open.");
         io.execute(() -> {
             String done;
             try {
                 if (request == DISC) done = importDisc(uri);
-                else if (request == IMPORT_SAVE) { importSave(uri); done = "Save imported. The previous save is kept in the local backup."; }
-                else if (request == EXPORT_SAVE) { exportSave(uri); done = "Save backup exported."; }
+                else if (request == IMPORT_XDELTA) done = applyLocalXdelta(uri);
+                else if (request == IMPORT_SAVE) done = importSave(uri);
+                else if (request == EXPORT_SAVE_GCI) done = exportSaveGci(uri);
+                else if (request == EXPORT_SAVE_ZIP) { exportSaveZip(uri); done = "Memory card backup (.zip) exported."; }
                 else { exportLog(uri); done = "Game log exported."; }
             } catch (Exception e) { done = "Could not finish: " + e.getMessage(); }
             final String text = done; runOnUiThread(() -> { endTask(); notice(text); });
@@ -937,79 +1018,38 @@ public class LauncherActivity extends Activity {
         return total;
     }
     private String importDisc(Uri uri) throws IOException {
-        File temp = new File(disc.getParentFile(), "import.part");
-        try {
-            try (InputStream in = input(uri); OutputStream out = new FileOutputStream(temp)) { copy(in, out, 2L << 30); }
-            String id;
-            try (RandomAccessFile in = new RandomAccessFile(temp, "r")) {
-                byte[] header = new byte[32]; in.readFully(header);
-                id = new String(header, 0, 6, java.nio.charset.StandardCharsets.US_ASCII);
-                boolean eclipseDisc = BuildConfig.ECLIPSE && id.equals("GMSE04");
-                if (!(id.equals("GMSE01") || eclipseDisc) || header[7] != 0
-                    || header[28] != (byte)0xc2 || header[29] != 0x33 || header[30] != (byte)0x9f || header[31] != 0x3d)
-                    throw new IOException(BuildConfig.ECLIPSE ? "Use a US revision 0 Sunshine ISO or GCM image, or a Super Mario Eclipse v1.1.0 image."
-                        : "Use a US revision 0 Sunshine ISO or GCM image.");
-            }
-            if (!BuildConfig.ECLIPSE) {
-                Files.move(temp.toPath(), disc.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-                return "Disc imported. Ready to play.";
-            }
-            // Eclipse's patch makes the expected image only from the exact disc it was made for.
-            String md5 = TexturePack.md5(temp);
-            if (id.equals("GMSE04")) {
-                if (!md5.equals(EclipseDisc.RESULT_MD5))
-                    throw new IOException("This is not the Super Mario Eclipse v1.1.0 image Eclipse's patcher makes.");
-                Files.move(temp.toPath(), disc.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-                eclipse.sunshineDisc().delete();
-                return "Super Mario Eclipse disc imported. Ready to play.";
-            }
-            if (!md5.equals(EclipseDisc.SOURCE_MD5))
-                throw new IOException("Eclipse patches only the unmodified US Sunshine ISO (a 1:1 copy; compressed or trimmed images do not work).");
-            if (disc.isFile()) return "Super Mario Eclipse is already set up, so this disc was not kept.";
-            Files.move(temp.toPath(), eclipse.sunshineDisc().toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            return "Disc imported. Now choose Download Super Mario Eclipse.";
-        } finally { temp.delete(); }
+        try (InputStream in = input(uri)) {
+            DiscImporter.ImportResult res = discImporter.importDisc(in, text -> runOnUiThread(() -> taskProgress(text)));
+            return res.message;
+        }
     }
-    private void importSave(Uri uri) throws IOException {
-        File staged = new File(root, "saves/import"); erase(staged); staged.mkdirs();
-        try {
-            try (ZipInputStream zip = new ZipInputStream(input(uri))) {
-                ZipEntry e; int count = 0; long total = 0;
-                while ((e = zip.getNextEntry()) != null) {
-                    String name = e.getName(); if (name.startsWith("card-a/")) name = name.substring(7);
-                    if (e.isDirectory()) continue;
-                    if (name.contains("/") || name.contains("\\") || name.equals(".") || name.equals("..") || ++count > 32)
-                        throw new IOException("Backup must contain the card-a files, without nested folders.");
-                    File f = new File(staged, name);
-                    if (f.exists()) throw new IOException("Duplicate file in backup.");
-                    try (OutputStream out = new FileOutputStream(f)) { total += copy(zip, out, (16L << 20) - total); }
-                }
-            }
-            if (BuildConfig.ECLIPSE) {
-                // The game keeps Eclipse's (GMSE04) card files under its ID.
-                String[] names = staged.list();
-                boolean any = false;
-                if (names != null) for (String name : names) any |= name.startsWith("GMSE04_") && name.endsWith(".dat");
-                if (!new File(staged, "index.txt").isFile() || !any) throw new IOException("Backup is missing Eclipse card files.");
-            } else if (!new File(staged, "index.txt").isFile() || !new File(staged, "super_mario_sunshine.dat").isFile()
-                || !new File(staged, "super_mario_sunshine.stat").isFile()) throw new IOException("Backup is missing Sunshine card files.");
-            File backup = new File(root, "saves/previous"); erase(backup);
-            if (!card.renameTo(backup)) throw new IOException("Previous save could not be backed up.");
-            if (!staged.renameTo(card)) { backup.renameTo(card); throw new IOException("Save could not be installed."); }
-        } finally { erase(staged); }
+    private String applyLocalXdelta(Uri uri) throws IOException {
+        try (InputStream in = input(uri)) {
+            DiscImporter.ImportResult res = discImporter.applyXdeltaPatch(in, EclipseDisc.PATCH_SIZE,
+                text -> runOnUiThread(() -> taskProgress(text)));
+            return res.message;
+        }
     }
-    private void exportSave(Uri uri) throws IOException {
-        File[] files = card.listFiles(); if (files == null || files.length == 0) throw new IOException("No save yet. Save in the game first.");
-        try (ZipOutputStream zip = new ZipOutputStream(output(uri))) {
-            for (File f : files) if (f.isFile()) { zip.putNextEntry(new ZipEntry(f.getName())); try (InputStream in = new FileInputStream(f)) { copy(in, zip, 16L << 20); } zip.closeEntry(); }
+    private String importSave(Uri uri) throws IOException {
+        try (InputStream in = input(uri)) {
+            SaveManager.ImportResult res = SaveManager.importAuto(card, storage.previousSavesDir(), in);
+            return res.summary;
+        }
+    }
+    private String exportSaveGci(Uri uri) throws IOException {
+        String targetName = pendingGciExportName;
+        pendingGciExportName = null;
+        try (OutputStream out = output(uri)) {
+            SaveManager.CardEntry exported = SaveManager.exportGci(card, targetName, out);
+            return "Exported Dolphin .gci save (" + exported.gciFileName() + ").";
+        }
+    }
+    private void exportSaveZip(Uri uri) throws IOException {
+        try (OutputStream out = output(uri)) {
+            SaveManager.exportCardZip(card, out);
         }
     }
     private void exportLog(Uri uri) throws IOException {
-        try (InputStream in = new FileInputStream(new File(game, "game.log")); OutputStream out = output(uri)) { copy(in, out, 64L << 20); }
-    }
-    private static void erase(File f) throws IOException {
-        if (!f.exists()) return;
-        if (f.isDirectory()) { File[] files = f.listFiles(); if (files == null) throw new IOException("Cannot read " + f.getName()); for (File child : files) erase(child); }
-        if (!f.delete()) throw new IOException("Cannot remove " + f.getName());
+        try (InputStream in = new FileInputStream(storage.gameLogFile()); OutputStream out = output(uri)) { copy(in, out, 64L << 20); }
     }
 }
