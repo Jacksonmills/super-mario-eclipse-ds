@@ -219,21 +219,46 @@ int eclipse_ds_desktop_handle_event(const union SDL_Event* ev) {
             SDL_GL_GetDrawableSize(s_compWindow, &drawW, &drawH);
             const float sx = winW > 0 ? static_cast<float>(drawW) / static_cast<float>(winW) : 1.0f;
             const float sy = winH > 0 ? static_cast<float>(drawH) / static_cast<float>(winH) : 1.0f;
-            s_renderer.onTap(drawW, drawH,
-                             static_cast<float>(ev->button.x) * sx,
-                             static_cast<float>(ev->button.y) * sy,
-                             eclipse_ds::globalBridge());
+            const float px = static_cast<float>(ev->button.x) * sx;
+            const float py = static_cast<float>(ev->button.y) * sy;
+            if (!s_renderer.onTap(drawW, drawH, px, py, eclipse_ds::globalBridge())) {
+                s_renderer.onPointerDown(drawW, drawH, px, py, eclipse_ds::globalBridge());
+            }
         }
         return 1;
 
     case SDL_MOUSEBUTTONUP:
-        return ev->button.windowID == s_compWindowId ? 1 : 0;
+        if (ev->button.windowID != s_compWindowId) return 0;
+        if (ev->button.button == SDL_BUTTON_LEFT) {
+            s_renderer.onPointerUp();
+        }
+        return 1;
 
     case SDL_MOUSEMOTION:
-        return ev->motion.windowID == s_compWindowId ? 1 : 0;
+        if (ev->motion.windowID != s_compWindowId) return 0;
+        if (ev->motion.state & SDL_BUTTON_LMASK) {
+            int winW = 1, winH = 1, drawW = 1, drawH = 1;
+            SDL_GetWindowSize(s_compWindow, &winW, &winH);
+            SDL_GL_GetDrawableSize(s_compWindow, &drawW, &drawH);
+            const float sx = winW > 0 ? static_cast<float>(drawW) / static_cast<float>(winW) : 1.0f;
+            const float sy = winH > 0 ? static_cast<float>(drawH) / static_cast<float>(winH) : 1.0f;
+            s_renderer.onPointerMove(drawW, drawH,
+                                     static_cast<float>(ev->motion.x) * sx,
+                                     static_cast<float>(ev->motion.y) * sy,
+                                     eclipse_ds::globalBridge());
+        }
+        return 1;
 
     case SDL_MOUSEWHEEL:
-        return ev->wheel.windowID == s_compWindowId ? 1 : 0;
+        if (ev->wheel.windowID != s_compWindowId) return 0;
+        {
+            int drawW = 1, drawH = 1;
+            SDL_GL_GetDrawableSize(s_compWindow, &drawW, &drawH);
+            s_renderer.onScrollWheel(drawW, drawH,
+                                     static_cast<float>(ev->wheel.y),
+                                     eclipse_ds::globalBridge());
+        }
+        return 1;
 
     default:
         return 0;

@@ -118,10 +118,15 @@ void testLiveCommandToggleAndQuickDeckTap() {
     CHECK(ctrl.effectiveMode() == eclipse_ds::TopHudMode::CleanTop);
     CHECK(ctrl.hiddenElementMask(eclipse_ds::GamePhase::InStage) == eclipse_ds::kHudElemGameplayAll);
 
-    // Quick Deck touch toggle button emits SetTopHudMode onto CompanionBridge.
+    // Quick Deck touch toggle button emits SetTopHudMode onto CompanionBridge during gameplay.
     eclipse_ds::CompanionBridge bridge;
     bridge.setSecondaryDisplayActive(true);
     bridge.setRequestedTopHudMode(eclipse_ds::TopHudMode::CleanTop);
+    eclipse_ds::CompanionSnapshot inStageSnap{};
+    inStageSnap.phase = eclipse_ds::GamePhase::InStage;
+    inStageSnap.secondaryDisplayActive = true;
+    inStageSnap.effectiveTopHud = eclipse_ds::TopHudMode::CleanTop;
+    bridge.publishSnapshot(inStageSnap);
 
     const eclipse_ds::CompanionLayout layout = eclipse_ds::computeCompanionLayout(620, 540);
     CHECK(layout.quickDeckHudToggle.w > 0.0f && layout.quickDeckHudToggle.h > 0.0f);
