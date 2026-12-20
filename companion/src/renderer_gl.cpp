@@ -730,6 +730,30 @@ struct CompanionRenderer::Impl {
             drawTextCentered(t.label, t.rect, fontH, t.active ? t.accent : kTextPrimary);
         }
     }
+
+    struct CanvasAdapter final : ContextCanvas {
+        Impl* impl;
+        explicit CanvasAdapter(Impl* p) : impl(p) {}
+        void fillRect(const Rect& r, ContextColor c) override {
+            impl->fillRect(r, {c.r, c.g, c.b, c.a});
+        }
+        void strokeRect(const Rect& r, float thickness, ContextColor c) override {
+            impl->strokeRect(r, thickness, {c.r, c.g, c.b, c.a});
+        }
+        void drawIcon(DiscIconId id, const Rect& r, ContextColor tint, ContextColor fallbackColor) override {
+            impl->drawIcon(id, r, {tint.r, tint.g, tint.b, tint.a},
+                           {fallbackColor.r, fallbackColor.g, fallbackColor.b, fallbackColor.a});
+        }
+        float measureTextWidth(const std::string& text, float height) const override {
+            return impl->measureTextWidth(text, height);
+        }
+        void drawText(const std::string& text, float x, float y, float height, ContextColor c) override {
+            impl->drawText(text, x, y, height, {c.r, c.g, c.b, c.a});
+        }
+        void drawTextCentered(const std::string& text, const Rect& box, float height, ContextColor c) override {
+            impl->drawTextCentered(text, box, height, {c.r, c.g, c.b, c.a});
+        }
+    };
 };
 
 CompanionRenderer::CompanionRenderer() : impl_(new Impl()) {}
@@ -928,10 +952,30 @@ bool CompanionRenderer::isInitialized() const {
     return impl_ && impl_->initialized;
 }
 
+void CompanionRenderer::syncSnapshotState(const CompanionSnapshot& snapshot, float dtSeconds) {
+    lastRoute_ = routeContextView(snapshot);
+    if (uiState_.oledOff != powerCtrl_.isOledOff()) {
+        powerCtrl_.setOledOff(uiState_.oledOff);
+    }
+    powerCtrl_.update(snapshot, dtSeconds);
+    uiState_.oledOff = powerCtrl_.isOledOff();
+}
+
 void CompanionRenderer::render(int width, int height,
                                const CompanionSnapshot& snapshot,
                                const DiscAssetStore& assets) {
     if (!impl_ || !impl_->initialized || width <= 0 || height <= 0) return;
+
+    const auto now = std::chrono::steady_clock::now();
+    float dtSeconds = 1.0f / 60.0f;
+    if (hasRenderTimestamp_) {
+        const std::chrono::duration<float> elapsed = now - lastRenderTime_;
+        dtSeconds = std::clamp(elapsed.count(), 0.0f, 0.1f);
+    }
+    lastRenderTime_ = now;
+    hasRenderTimestamp_ = true;
+
+    syncSnapshotState(snapshot, dtSeconds);
 
     GlProcs& g = impl_->gl;
     g.Viewport(0, 0, width, height);
@@ -939,8 +983,8 @@ void CompanionRenderer::render(int width, int height,
     g.Disable(kGL_SCISSOR_TEST);
     g.Disable(kGL_CULL_FACE);
 
-    // Pure-black OLED Screen Off mode: zero pixels lit, tap anywhere to wake.
-    if (uiState_.oledOff) {
+    // Pure-black OLED Screen Off mode: zero pixels lit on AMOLED, tap anywhere to wake.
+    if (powerCtrl_.isPureBlack()) {
         g.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         g.Clear(kGL_COLOR_BUFFER_BIT);
         return;
@@ -960,17 +1004,31 @@ void CompanionRenderer::render(int width, int height,
     impl_->batch.clear();
     impl_->currentTex = impl_->whiteTex;
 
-    const CompanionLayout layout = computeCompanionLayout(width, height);
-    const HudStripModel hud = buildHudStripModel(snapshot);
+    Impl::CanvasAdapter ctxCanvas(impl_);
+    if (lastRoute_.view == ContextViewKind::TitleBanner) {
+        const ContextFooterLayout footerLayout = computeContextFooterLayout(width, height);
+        renderTitleContextView(ctxCanvas, footerLayout, buildTitleViewModel(snapshot),
+                               powerCtrl_.autoDimPreset());
+    } else if (lastRoute_.view == ContextViewKind::FileSelectSummary) {
+        const ContextFooterLayout footerLayout = computeContextFooterLayout(width, height);
+        renderFileSelectContextView(ctxCanvas, footerLayout, buildFileSelectViewModel(snapshot),
+                                    powerCtrl_.autoDimPreset());
+    } else {
+        const CompanionLayout layout = computeCompanionLayout(width, height);
+        const HudStripModel hud = buildHudStripModel(snapshot);
+        impl_->drawHudStrip(layout, hud);
+        impl_->drawContentPane(layout, snapshot, hud, uiState_.activeTab);
+        impl_->drawTabBar(layout, uiState_.activeTab);
+        if (lastRoute_.isTransitionOrCutscene) {
+            renderTransitionBadge(ctxCanvas, layout, lastRoute_);
+        }
+    }
 
-    impl_->drawHudStrip(layout, hud);
-    impl_->drawContentPane(layout, snapshot, hud, uiState_.activeTab);
-    impl_->drawTabBar(layout, uiState_.activeTab);
-
-    // Synchronize smooth dimming with top-screen fades and cutscenes.
-    if (hud.fadeAlpha > 0.01f) {
+    // Smooth synchronized dimming for cutscenes, fades, and inactivity auto-dim.
+    const float dimAlpha = powerCtrl_.dimOverlayAlpha();
+    if (dimAlpha > 0.005f) {
         impl_->fillRect({0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height)},
-                        {0.0f, 0.0f, 0.0f, hud.fadeAlpha * 0.85f});
+                        {0.0f, 0.0f, 0.0f, dimAlpha});
     }
 
     impl_->flush();
@@ -978,8 +1036,37 @@ void CompanionRenderer::render(int width, int height,
 
 bool CompanionRenderer::onTap(int width, int height, float x, float y, CompanionBridge& bridge) {
     (void)bridge;
+    if (uiState_.oledOff != powerCtrl_.isOledOff()) {
+        powerCtrl_.setOledOff(uiState_.oledOff);
+    }
+
+    const bool isContextView = (lastRoute_.view != ContextViewKind::GameplayTabs);
+    if (isContextView) {
+        const ContextFooterLayout footer = computeContextFooterLayout(width, height);
+        const bool hitOledOff = footer.oledOffButton.contains(x, y);
+        const OledTouchResult res = powerCtrl_.handleTouch(hitOledOff);
+        uiState_.oledOff = powerCtrl_.isOledOff();
+        if (res.consumed) {
+            return true;
+        }
+        if (footer.autoDimButton.contains(x, y)) {
+            powerCtrl_.cycleAutoDimPreset();
+            return true;
+        }
+        return res.outcome == OledTouchOutcome::RestoredFromAutoDim;
+    }
+
     const CompanionLayout layout = computeCompanionLayout(width, height);
-    return uiState_.handleTap(layout, x, y);
+    const bool hitOledOff = layout.tabOledOff.contains(x, y);
+    const OledTouchResult res = powerCtrl_.handleTouch(hitOledOff);
+    uiState_.oledOff = powerCtrl_.isOledOff();
+    if (res.consumed) {
+        return true;
+    }
+    if (!hitOledOff && uiState_.handleTap(layout, x, y)) {
+        return true;
+    }
+    return res.outcome == OledTouchOutcome::RestoredFromAutoDim;
 }
 
 }  // namespace eclipse_ds

@@ -4,13 +4,17 @@ project(eclipse_ds_companion CXX)
 add_library(eclipse_ds_companion STATIC
   src/bridge.cpp
   src/bridge_c.cpp
+  src/context_state.cpp
   src/disc_assets.cpp
+  src/ui_context_views.cpp
   src/ui_hud_strip.cpp
   src/renderer_gl.cpp
+  port_hooks/file_select_export.cpp
 )
 
 target_include_directories(eclipse_ds_companion
   PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+  PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/port_hooks
 )
 
 target_compile_features(eclipse_ds_companion PUBLIC cxx_std_17)
