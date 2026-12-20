@@ -2,6 +2,7 @@
 // live Super Mario Eclipse state snapshots and runtime-extracted disc UI
 // textures/fonts across the narrow CompanionBridge seam.
 #include "state_export.h"
+#include "map_export.h"
 #include "eclipse_ds/bridge_c.h"
 
 #include <GC2D/ExPane.hpp>
@@ -523,6 +524,7 @@ void eclipse_ds_game_frame(TApplication* app) {
         }
     }
 
+    eclipse_ds_export_stage_map_and_pins(app, &raw);
     eclipse_ds_publish_snapshot_raw(&raw);
 
     if (!sLoggedFirstSnapshot) {

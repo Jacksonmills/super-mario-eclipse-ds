@@ -55,6 +55,7 @@ constexpr GLbitfield kGL_COLOR_BUFFER_BIT = 0x00004000;
 
 struct GlProcs {
     void (*Viewport)(GLint, GLint, GLsizei, GLsizei) = nullptr;
+    void (*Scissor)(GLint, GLint, GLsizei, GLsizei) = nullptr;
     void (*ClearColor)(GLfloat, GLfloat, GLfloat, GLfloat) = nullptr;
     void (*Clear)(GLbitfield) = nullptr;
     void (*Enable)(GLenum) = nullptr;
@@ -243,6 +244,15 @@ struct CompanionRenderer::Impl {
     bool hasFont = false;
     uint64_t uploadedAssetGen = 0;
 
+    GLuint mapTex = 0;
+    StageMapBounds mapBounds{};
+    bool hasMapTex = false;
+    bool mapFromCustom = false;
+    uint64_t uploadedMapGen = 0;
+
+    int surfaceWidth = 0;
+    int surfaceHeight = 0;
+
     GLuint currentTex = 0;
     std::vector<Vertex> batch;
 
@@ -296,6 +306,232 @@ struct CompanionRenderer::Impl {
             hasFont = true;
         }
         uploadedAssetGen = gen;
+    }
+
+    void syncStageMap(const StageMapStore& store) {
+        const uint64_t gen = store.generation();
+        if (gen == uploadedMapGen) {
+            return;
+        }
+        BakedStageMap map;
+        if (store.getActiveMap(map) && map.valid()) {
+            mapTex = uploadRgbaTexture(mapTex, map.image.width, map.image.height, map.image.rgba.data());
+            mapBounds = map.bounds;
+            hasMapTex = (mapTex != 0);
+            mapFromCustom = map.fromCustomOverride;
+        } else {
+            hasMapTex = false;
+            mapFromCustom = false;
+        }
+        uploadedMapGen = gen;
+    }
+
+    void pushTri(float x0, float y0, float u0, float v0,
+                 float x1, float y1, float u1, float v1,
+                 float x2, float y2, float u2, float v2,
+                 Color c) {
+        if (c.a <= 0.0f) return;
+        const Vertex v[3] = {
+            {x0, y0, u0, v0, c.r, c.g, c.b, c.a},
+            {x1, y1, u1, v1, c.r, c.g, c.b, c.a},
+            {x2, y2, u2, v2, c.r, c.g, c.b, c.a},
+        };
+        batch.insert(batch.end(), v, v + 3);
+    }
+
+    void pushQuadPoints(float x0, float y0, float u0, float v0,
+                        float x1, float y1, float u1, float v1,
+                        float x2, float y2, float u2, float v2,
+                        float x3, float y3, float u3, float v3,
+                        Color c) {
+        pushTri(x0, y0, u0, v0, x1, y1, u1, v1, x2, y2, u2, v2, c);
+        pushTri(x0, y0, u0, v0, x2, y2, u2, v2, x3, y3, u3, v3, c);
+    }
+
+    void drawDiamond(float cx, float cy, float radius, Color fill, Color outline) {
+        setTexture(whiteTex);
+        const float outer = radius + 1.5f;
+        pushQuadPoints(cx, cy - outer, 0, 0,
+                       cx + outer, cy, 1, 0,
+                       cx, cy + outer, 1, 1,
+                       cx - outer, cy, 0, 1,
+                       outline);
+        pushQuadPoints(cx, cy - radius, 0, 0,
+                       cx + radius, cy, 1, 0,
+                       cx, cy + radius, 1, 1,
+                       cx - radius, cy, 0, 1,
+                       fill);
+    }
+
+    void drawPlayerArrow(float cx, float cy, float dx, float dy, float len, Color fill, Color outline) {
+        setTexture(whiteTex);
+        const float px = -dy;
+        const float py = dx;
+        for (int pass = 0; pass < 2; ++pass) {
+            const float s = (pass == 0) ? 1.38f : 1.0f;
+            const Color col = (pass == 0) ? outline : fill;
+            const float tx = cx + dx * len * 0.65f * s;
+            const float ty = cy + dy * len * 0.65f * s;
+            const float nx = cx - dx * len * 0.18f * s;
+            const float ny = cy - dy * len * 0.18f * s;
+            const float lx = cx - dx * len * 0.50f * s + px * len * 0.50f * s;
+            const float ly = cy - dy * len * 0.50f * s + py * len * 0.50f * s;
+            const float rx = cx - dx * len * 0.50f * s - px * len * 0.50f * s;
+            const float ry = cy - dy * len * 0.50f * s - py * len * 0.50f * s;
+            pushTri(tx, ty, 0, 0, lx, ly, 0, 0, nx, ny, 0, 0, col);
+            pushTri(tx, ty, 0, 0, nx, ny, 0, 0, rx, ry, 0, 0, col);
+        }
+    }
+
+    void beginScissorRect(const Rect& r) {
+        flush();
+        if (!gl.Scissor || surfaceHeight <= 0) return;
+        const int sx = std::max(0, static_cast<int>(std::floor(r.x)));
+        const int syTop = std::max(0, static_cast<int>(std::floor(r.y)));
+        const int sw = std::max(0, static_cast<int>(std::ceil(r.w)));
+        const int sh = std::max(0, static_cast<int>(std::ceil(r.h)));
+        const int syGl = std::max(0, surfaceHeight - (syTop + sh));
+        gl.Enable(kGL_SCISSOR_TEST);
+        gl.Scissor(sx, syGl, sw, sh);
+    }
+
+    void endScissorRect() {
+        flush();
+        gl.Disable(kGL_SCISSOR_TEST);
+    }
+
+    void drawInteractiveMapTab(const CompanionLayout& layout,
+                               const CompanionSnapshot& snap,
+                               const MapCameraState& cam) {
+        const StageMapBounds bounds = hasMapTex ? mapBounds : StageMapBounds{};
+        const MapRenderModel model = buildMapRenderModel(snap, cam, bounds, layout.content, layout.uiScale);
+        const MapTabLayout& ml = model.layout;
+        const float border = std::max(1.0f, 1.5f * layout.uiScale);
+
+        // --- Compact Map Header Bar ---
+        fillRect(ml.headerBar, kPanelCard);
+        strokeRect(ml.headerBar, border, kPanelBorder);
+        const float hdrFontH = std::max(10.0f, ml.headerBar.h * 0.54f);
+        const std::string stageTitle = snap.stageName[0] != '\0'
+            ? std::string(snap.stageName)
+            : ("STAGE " + std::to_string(snap.stageId));
+        drawText(stageTitle, ml.headerBar.x + 8.0f * layout.uiScale,
+                 ml.headerBar.y + (ml.headerBar.h - hdrFontH) * 0.5f, hdrFontH, kEclipseGold);
+
+        char statusBuf[64];
+        std::snprintf(statusBuf, sizeof(statusBuf), "%s  %.1fX%s",
+                      (cam.orientation == MapOrientation::NorthUp) ? "N-UP" : "HDG",
+                      static_cast<double>(cam.zoom),
+                      mapFromCustom ? "  HD" : "");
+        const float statusW = measureTextWidth(statusBuf, hdrFontH * 0.85f);
+        drawText(statusBuf, ml.headerBar.x + ml.headerBar.w - 8.0f * layout.uiScale - statusW,
+                 ml.headerBar.y + (ml.headerBar.h - hdrFontH * 0.85f) * 0.5f,
+                 hdrFontH * 0.85f, kFluddCyan);
+
+        // --- Clipped Interactive Map Viewport ---
+        fillRect(ml.mapViewport, kTrackBg);
+        beginScissorRect(ml.mapViewport);
+
+        if (hasMapTex && mapTex != 0 && bounds.valid()) {
+            const ProjectedPoint tl = worldToMapScreen(bounds.minX, bounds.minZ, cam, bounds,
+                                                       ml.mapViewport, snap.playerYawRad);
+            const ProjectedPoint tr = worldToMapScreen(bounds.maxX, bounds.minZ, cam, bounds,
+                                                       ml.mapViewport, snap.playerYawRad);
+            const ProjectedPoint br = worldToMapScreen(bounds.maxX, bounds.maxZ, cam, bounds,
+                                                       ml.mapViewport, snap.playerYawRad);
+            const ProjectedPoint bl = worldToMapScreen(bounds.minX, bounds.maxZ, cam, bounds,
+                                                       ml.mapViewport, snap.playerYawRad);
+            setTexture(mapTex);
+            pushQuadPoints(tl.screenX, tl.screenY, 0.0f, 0.0f,
+                           tr.screenX, tr.screenY, 1.0f, 0.0f,
+                           br.screenX, br.screenY, 1.0f, 1.0f,
+                           bl.screenX, bl.screenY, 0.0f, 1.0f,
+                           {1.0f, 1.0f, 1.0f, 1.0f});
+        } else {
+            // Clean twilight reference grid while waiting for collision bake.
+            const float cx = ml.mapViewport.x + ml.mapViewport.w * 0.5f;
+            const float cy = ml.mapViewport.y + ml.mapViewport.h * 0.5f;
+            const float step = std::max(24.0f, 40.0f * layout.uiScale * cam.zoom);
+            for (float gx = std::fmod(cx, step); gx < ml.mapViewport.x + ml.mapViewport.w; gx += step) {
+                if (gx >= ml.mapViewport.x) {
+                    fillRect({gx, ml.mapViewport.y, 1.0f, ml.mapViewport.h}, rgbaHex(0x2B3863, 0.35f));
+                }
+            }
+            for (float gy = std::fmod(cy, step); gy < ml.mapViewport.y + ml.mapViewport.h; gy += step) {
+                if (gy >= ml.mapViewport.y) {
+                    fillRect({ml.mapViewport.x, gy, ml.mapViewport.w, 1.0f}, rgbaHex(0x2B3863, 0.35f));
+                }
+            }
+        }
+
+        // Draw spoiler-filtered stage pins (exits, collected pins, and optionally uncollected Shines/Blues).
+        const float pinSize = std::max(12.0f, 18.0f * layout.uiScale);
+        for (const MapVisiblePin& pin : model.visiblePins) {
+            if (pin.screenX < ml.mapViewport.x - pinSize ||
+                pin.screenX > ml.mapViewport.x + ml.mapViewport.w + pinSize ||
+                pin.screenY < ml.mapViewport.y - pinSize ||
+                pin.screenY > ml.mapViewport.y + ml.mapViewport.h + pinSize) {
+                continue;
+            }
+            if (pin.kind == CollectibleKind::ExitPortal) {
+                drawDiamond(pin.screenX, pin.screenY, pinSize * 0.38f, kFluddCyan, kTextPrimary);
+            } else if (pin.kind == CollectibleKind::Shine) {
+                const float sz = pin.collected ? pinSize * 0.85f : pinSize * 1.05f;
+                const Color tint = pin.collected ? rgbaHex(0x88A8CC, 0.72f) : kEclipseGold;
+                drawIcon(DiscIconId::Shine,
+                         {pin.screenX - sz * 0.5f, pin.screenY - sz * 0.5f, sz, sz},
+                         tint, tint);
+            } else if (pin.kind == CollectibleKind::BlueCoin) {
+                const float sz = pin.collected ? pinSize * 0.72f : pinSize * 0.88f;
+                const Color tint = pin.collected ? rgbaHex(0x6D88B8, 0.62f) : kBlueCoinTint;
+                drawIcon(DiscIconId::BlueCoin,
+                         {pin.screenX - sz * 0.5f, pin.screenY - sz * 0.5f, sz, sz},
+                         tint, tint);
+            }
+        }
+
+        // Draw live player marker + directional facing arrow on top of all pins.
+        const float arrowLen = std::max(13.0f, 19.0f * layout.uiScale);
+        drawPlayerArrow(model.playerPos.screenX, model.playerPos.screenY,
+                        model.playerArrowDirX, model.playerArrowDirY,
+                        arrowLen, kRedCoinTint, kTextPrimary);
+
+        // Compact North compass indicator in top-right corner of viewport.
+        const float compR = std::max(12.0f, 16.0f * layout.uiScale);
+        const float compCx = ml.mapViewport.x + ml.mapViewport.w - compR - 6.0f;
+        const float compCy = ml.mapViewport.y + compR + 6.0f;
+        fillRect({compCx - compR, compCy - compR, compR * 2.0f, compR * 2.0f}, rgbaHex(0x0B1020, 0.82f));
+        strokeRect({compCx - compR, compCy - compR, compR * 2.0f, compR * 2.0f}, 1.0f, kPanelBorder);
+        // World North vector (0, -1) transformed into screen space: (mapRotSin, -mapRotCos).
+        const float northDx = model.mapRotSin;
+        const float northDy = -model.mapRotCos;
+        drawPlayerArrow(compCx, compCy, northDx, northDy, compR * 0.95f, kEclipseGold, kBgOled);
+
+        endScissorRect();
+        strokeRect(ml.mapViewport, border, kPanelBorder);
+
+        // --- Interactive Map Toolbar (Recenter, Orientation, Shine Radar, Blue Coin Radar) ---
+        const float btnFontH = std::max(9.0f, ml.toolbar.h * 0.34f);
+        struct MapBtn {
+            Rect rect;
+            const char* label;
+            bool active;
+            Color accent;
+        };
+        const MapBtn buttons[4] = {
+            {ml.btnRecenter, cam.followPlayer ? "CENTERED" : "RECENTER", !cam.followPlayer, kFluddCyan},
+            {ml.btnOrientation, cam.orientation == MapOrientation::NorthUp ? "NORTH-UP" : "HEAD-UP",
+             cam.orientation == MapOrientation::HeadingUp, kEclipseAmber},
+            {ml.btnSpoilerShines, cam.showUncollectedShines ? "SHINES:ON" : "SHINES",
+             cam.showUncollectedShines, kEclipseGold},
+            {ml.btnSpoilerBlues, cam.showUncollectedBlueCoins ? "BLUES:ON" : "BLUES",
+             cam.showUncollectedBlueCoins, kBlueCoinTint},
+        };
+        for (const auto& btn : buttons) {
+            fillRect(btn.rect, btn.active ? kTabActiveBg : kPanelCard);
+            strokeRect(btn.rect, btn.active ? 2.0f : 1.0f, btn.active ? btn.accent : kPanelBorder);
+            drawTextCentered(btn.label, btn.rect, btnFontH, btn.active ? btn.accent : kTextMuted);
+        }
     }
 
     void flush() {
@@ -582,7 +818,8 @@ struct CompanionRenderer::Impl {
     void drawContentPane(const CompanionLayout& layout,
                          const CompanionSnapshot& snap,
                          const HudStripModel& hud,
-                         CompanionTab activeTab) {
+                         CompanionTab activeTab,
+                         const MapCameraState& mapCam) {
         const float pad = std::max(8.0f, 12.0f * layout.uiScale);
         const Rect card{
             layout.content.x + pad,
@@ -590,14 +827,14 @@ struct CompanionRenderer::Impl {
             std::max(16.0f, layout.content.w - 2.0f * pad),
             std::max(16.0f, layout.content.h - pad),
         };
-        fillRect(card, kPanelBg);
-        strokeRect(card, std::max(1.0f, 1.5f * layout.uiScale), kPanelBorder);
 
         const float titleH = std::max(14.0f, 20.0f * layout.uiScale);
         const float bodyH = std::max(11.0f, 14.0f * layout.uiScale);
 
         // Context-aware overrides on Boot, Title, and File Select.
         if (snap.phase == GamePhase::Boot || snap.phase == GamePhase::Title) {
+            fillRect(card, kPanelBg);
+            strokeRect(card, std::max(1.0f, 1.5f * layout.uiScale), kPanelBorder);
             const float iconSize = std::min(card.w, card.h) * 0.22f;
             drawIcon(DiscIconId::Shine,
                      {card.x + (card.w - iconSize) * 0.5f, card.y + card.h * 0.22f, iconSize, iconSize},
@@ -612,6 +849,8 @@ struct CompanionRenderer::Impl {
         }
 
         if (snap.phase == GamePhase::FileSelect) {
+            fillRect(card, kPanelBg);
+            strokeRect(card, std::max(1.0f, 1.5f * layout.uiScale), kPanelBorder);
             drawText("SAVE FILE SUMMARY", card.x + pad, card.y + pad, titleH, kEclipseGold);
             const float slotGap = pad * 0.7f;
             const float slotTop = card.y + pad + titleH + pad;
@@ -637,10 +876,16 @@ struct CompanionRenderer::Impl {
             return;
         }
 
-        // Gameplay / Pause / Episode Select tab shells (ready for Tickets 04-06).
-        const char* tabTitle = (activeTab == CompanionTab::Map)       ? "STAGE MAP"
-                             : (activeTab == CompanionTab::Tracker)   ? "ECLIPSE TRACKER (240 / 420)"
-                                                                      : "QUICK DECK";
+        if (activeTab == CompanionTab::Map) {
+            drawInteractiveMapTab(layout, snap, mapCam);
+            return;
+        }
+
+        fillRect(card, kPanelBg);
+        strokeRect(card, std::max(1.0f, 1.5f * layout.uiScale), kPanelBorder);
+
+        const char* tabTitle = (activeTab == CompanionTab::Tracker) ? "ECLIPSE TRACKER (240 / 420)"
+                                                                    : "QUICK DECK";
         drawText(tabTitle, card.x + pad, card.y + pad, titleH, kEclipseGold);
 
         const std::string stageTitle = snap.stageName[0] != '\0'
@@ -648,35 +893,7 @@ struct CompanionRenderer::Impl {
             : ("STAGE " + std::to_string(snap.stageId));
         drawText(stageTitle, card.x + pad, card.y + pad + titleH + pad * 0.6f, bodyH, kTextPrimary);
 
-        if (activeTab == CompanionTab::Map) {
-            char posBuf[96];
-            std::snprintf(posBuf, sizeof(posBuf), "POS X:%d  Y:%d  Z:%d   EP:%u",
-                          static_cast<int>(snap.playerX),
-                          static_cast<int>(snap.playerY),
-                          static_cast<int>(snap.playerZ),
-                          static_cast<unsigned>(snap.episodeId));
-            drawText(posBuf, card.x + pad, card.y + pad + titleH + bodyH * 2.1f, bodyH * 0.92f, kFluddCyan);
-
-            // Stylized radar preview grid + live heading dot until Ticket 05 map baker attaches.
-            const Rect mapBox{
-                card.x + pad,
-                card.y + pad + titleH + bodyH * 3.6f,
-                std::max(24.0f, card.w - 2.0f * pad),
-                std::max(24.0f, card.y + card.h - pad - (card.y + pad + titleH + bodyH * 3.6f)),
-            };
-            fillRect(mapBox, kTrackBg);
-            strokeRect(mapBox, 1.0f, kPanelBorder);
-            const float cx = mapBox.x + mapBox.w * 0.5f;
-            const float cy = mapBox.y + mapBox.h * 0.5f;
-            fillRect({mapBox.x, cy - 0.5f, mapBox.w, 1.0f}, rgbaHex(0x2B3863, 0.45f));
-            fillRect({cx - 0.5f, mapBox.y, 1.0f, mapBox.h}, rgbaHex(0x2B3863, 0.45f));
-            const float marker = std::max(6.0f, 10.0f * layout.uiScale);
-            fillRect({cx - marker * 0.5f, cy - marker * 0.5f, marker, marker}, kEclipseGold);
-            const float dirX = std::sin(snap.playerYawRad) * marker * 1.3f;
-            const float dirY = std::cos(snap.playerYawRad) * marker * 1.3f;
-            fillRect({cx + dirX - marker * 0.25f, cy + dirY - marker * 0.25f,
-                      marker * 0.5f, marker * 0.5f}, kFluddCyan);
-        } else if (activeTab == CompanionTab::Tracker) {
+        if (activeTab == CompanionTab::Tracker) {
             const float barX = card.x + pad;
             const float barW = std::max(24.0f, card.w - 2.0f * pad);
             const float barH = std::max(14.0f, 20.0f * layout.uiScale);
@@ -747,6 +964,7 @@ bool CompanionRenderer::init(GlGetProcFn getProc) {
     GlProcs& g = impl_->gl;
     bool ok = true;
     ok &= loadProc(getProc, "glViewport", g.Viewport);
+    ok &= loadProc(getProc, "glScissor", g.Scissor);
     ok &= loadProc(getProc, "glClearColor", g.ClearColor);
     ok &= loadProc(getProc, "glClear", g.Clear);
     ok &= loadProc(getProc, "glEnable", g.Enable);
@@ -907,6 +1125,13 @@ void CompanionRenderer::shutdown() {
         g.DeleteTextures(1, &impl_->fontTex);
         impl_->fontTex = 0;
     }
+    if (impl_->mapTex) {
+        g.DeleteTextures(1, &impl_->mapTex);
+        impl_->mapTex = 0;
+    }
+    impl_->hasMapTex = false;
+    impl_->mapFromCustom = false;
+    impl_->uploadedMapGen = 0;
     if (impl_->vbo) {
         g.DeleteBuffers(1, &impl_->vbo);
         impl_->vbo = 0;
@@ -931,7 +1156,17 @@ bool CompanionRenderer::isInitialized() const {
 void CompanionRenderer::render(int width, int height,
                                const CompanionSnapshot& snapshot,
                                const DiscAssetStore& assets) {
+    render(width, height, snapshot, assets, globalStageMapStore());
+}
+
+void CompanionRenderer::render(int width, int height,
+                               const CompanionSnapshot& snapshot,
+                               const DiscAssetStore& assets,
+                               const StageMapStore& mapStore) {
     if (!impl_ || !impl_->initialized || width <= 0 || height <= 0) return;
+
+    impl_->surfaceWidth = width;
+    impl_->surfaceHeight = height;
 
     GlProcs& g = impl_->gl;
     g.Viewport(0, 0, width, height);
@@ -947,6 +1182,10 @@ void CompanionRenderer::render(int width, int height,
     }
 
     impl_->syncDiscAssets(assets);
+    impl_->syncStageMap(mapStore);
+
+    const StageMapBounds activeBounds = impl_->hasMapTex ? impl_->mapBounds : StageMapBounds{};
+    syncMapCameraToSnapshot(mapCamera_, snapshot, activeBounds);
 
     g.ClearColor(kBgOled.r, kBgOled.g, kBgOled.b, 1.0f);
     g.Clear(kGL_COLOR_BUFFER_BIT);
@@ -964,7 +1203,7 @@ void CompanionRenderer::render(int width, int height,
     const HudStripModel hud = buildHudStripModel(snapshot);
 
     impl_->drawHudStrip(layout, hud);
-    impl_->drawContentPane(layout, snapshot, hud, uiState_.activeTab);
+    impl_->drawContentPane(layout, snapshot, hud, uiState_.activeTab, mapCamera_);
     impl_->drawTabBar(layout, uiState_.activeTab);
 
     // Synchronize smooth dimming with top-screen fades and cutscenes.
@@ -977,9 +1216,88 @@ void CompanionRenderer::render(int width, int height,
 }
 
 bool CompanionRenderer::onTap(int width, int height, float x, float y, CompanionBridge& bridge) {
-    (void)bridge;
     const CompanionLayout layout = computeCompanionLayout(width, height);
-    return uiState_.handleTap(layout, x, y);
+    if (uiState_.handleTap(layout, x, y)) {
+        return true;
+    }
+    if (uiState_.activeTab == CompanionTab::Map) {
+        const CompanionSnapshot snap = bridge.readSnapshot();
+        StageMapBounds bounds{};
+        if (!globalStageMapStore().getActiveBounds(bounds)) {
+            bounds = StageMapBounds{};
+        }
+        const MapTabLayout mapLayout = computeMapTabLayout(layout.content, layout.uiScale);
+        return handleMapTabTap(mapCamera_, mapLayout, x, y, snap, bounds);
+    }
+    return false;
+}
+
+bool CompanionRenderer::onPointerEvent(int width,
+                                       int height,
+                                       int32_t pointerId,
+                                       PointerAction action,
+                                       float x,
+                                       float y,
+                                       CompanionBridge& bridge) {
+    if (uiState_.oledOff) {
+        if (action == PointerAction::Up) {
+            uiState_.oledOff = false;
+            gestures_.reset();
+            return true;
+        }
+        return true;
+    }
+
+    const MapGestureOutput g = gestures_.onPointer(pointerId, action, x, y);
+    if (g.isTap) {
+        return onTap(width, height, g.tapX, g.tapY, bridge);
+    }
+
+    if (uiState_.activeTab == CompanionTab::Map && (g.isPan || g.isPinch)) {
+        const CompanionLayout layout = computeCompanionLayout(width, height);
+        const MapTabLayout mapLayout = computeMapTabLayout(layout.content, layout.uiScale);
+        const CompanionSnapshot snap = bridge.readSnapshot();
+        StageMapBounds bounds{};
+        if (!globalStageMapStore().getActiveBounds(bounds)) {
+            bounds = StageMapBounds{};
+        }
+        if (g.isPan) {
+            panMapCameraScreenDelta(mapCamera_, g.panDx, g.panDy,
+                                    mapLayout.mapViewport, bounds, snap.playerYawRad);
+        }
+        if (g.isPinch) {
+            zoomMapCamera(mapCamera_, g.pinchScale, g.pinchCenterX, g.pinchCenterY,
+                          mapLayout.mapViewport, bounds, snap.playerYawRad);
+        }
+        return true;
+    }
+    return g.consumed;
+}
+
+bool CompanionRenderer::onScrollWheel(int width,
+                                      int height,
+                                      float x,
+                                      float y,
+                                      float wheelDeltaY,
+                                      CompanionBridge& bridge) {
+    if (uiState_.oledOff || uiState_.activeTab != CompanionTab::Map) {
+        return false;
+    }
+    const CompanionLayout layout = computeCompanionLayout(width, height);
+    const MapTabLayout mapLayout = computeMapTabLayout(layout.content, layout.uiScale);
+    if (!mapLayout.mapViewport.contains(x, y)) {
+        return false;
+    }
+    const MapGestureOutput g = gestures_.onWheel(x, y, wheelDeltaY);
+    if (!g.isPinch) return false;
+    const CompanionSnapshot snap = bridge.readSnapshot();
+    StageMapBounds bounds{};
+    if (!globalStageMapStore().getActiveBounds(bounds)) {
+        bounds = StageMapBounds{};
+    }
+    zoomMapCamera(mapCamera_, g.pinchScale, g.pinchCenterX, g.pinchCenterY,
+                  mapLayout.mapViewport, bounds, snap.playerYawRad);
+    return true;
 }
 
 }  // namespace eclipse_ds

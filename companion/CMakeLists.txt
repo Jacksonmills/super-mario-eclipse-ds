@@ -5,7 +5,10 @@ add_library(eclipse_ds_companion STATIC
   src/bridge.cpp
   src/bridge_c.cpp
   src/disc_assets.cpp
+  src/map_baker.cpp
   src/ui_hud_strip.cpp
+  src/ui_map_tab.cpp
+  src/input_gestures.cpp
   src/renderer_gl.cpp
 )
 
