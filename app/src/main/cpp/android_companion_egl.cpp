@@ -22,7 +22,6 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -46,7 +45,6 @@ namespace {
 constexpr const char* kLogTag = "EclipseDS-EGL";
 constexpr int kMaxTouchPointers = 10;
 constexpr int kMaxQueuedTouchEvents = 128;
-constexpr float kTapSlopPx = 28.0f;
 
 // Android MotionEvent masked action constants (android.view.MotionEvent).
 constexpr int kActionDown = 0;
@@ -65,24 +63,6 @@ struct TouchFrame {
     std::array<float, kMaxTouchPointers> ys{};
     int surfaceWidth = 0;
     int surfaceHeight = 0;
-};
-
-struct TapTracker {
-    bool active = false;
-    bool movedBeyondSlop = false;
-    bool multiTouchSeen = false;
-    int primaryPointerId = -1;
-    float downX = 0.0f;
-    float downY = 0.0f;
-
-    void reset() {
-        active = false;
-        movedBeyondSlop = false;
-        multiTouchSeen = false;
-        primaryPointerId = -1;
-        downX = 0.0f;
-        downY = 0.0f;
-    }
 };
 
 void* androidGlGetProc(const char* name) {
@@ -325,7 +305,8 @@ private:
             ANativeWindow_release(activeWindow_);
             activeWindow_ = nullptr;
         }
-        tapTracker_.reset();
+        renderer_.onPointerEvent(0, 0, 0, eclipse_ds::PointerAction::Cancel,
+                                 0.0f, 0.0f, eclipse_ds::globalBridge());
     }
 
     void processQueuedTouches(int drawW, int drawH) {
@@ -343,54 +324,34 @@ private:
 
             switch (tf.actionMasked) {
             case kActionDown:
-                tapTracker_.reset();
-                tapTracker_.active = true;
-                tapTracker_.primaryPointerId = tf.ids[idx];
-                tapTracker_.downX = tf.xs[idx];
-                tapTracker_.downY = tf.ys[idx];
-                renderer_.onPointerDown(w, h, tf.xs[idx], tf.ys[idx], bridge);
+                // Android ACTION_DOWN always starts a fresh gesture sequence.
+                renderer_.onPointerEvent(w, h, tf.ids[idx], eclipse_ds::PointerAction::Cancel,
+                                         tf.xs[idx], tf.ys[idx], bridge);
+                renderer_.onPointerEvent(w, h, tf.ids[idx], eclipse_ds::PointerAction::Down,
+                                         tf.xs[idx], tf.ys[idx], bridge);
                 break;
 
             case kActionPointerDown:
-                tapTracker_.multiTouchSeen = true;
-                renderer_.onPointerUp();
+                renderer_.onPointerEvent(w, h, tf.ids[idx], eclipse_ds::PointerAction::Down,
+                                         tf.xs[idx], tf.ys[idx], bridge);
                 break;
 
             case kActionMove:
-                if (tapTracker_.active) {
-                    for (int i = 0; i < tf.pointerCount; ++i) {
-                        if (tf.ids[i] == tapTracker_.primaryPointerId) {
-                            if (!tapTracker_.movedBeyondSlop) {
-                                const float dx = tf.xs[i] - tapTracker_.downX;
-                                const float dy = tf.ys[i] - tapTracker_.downY;
-                                if (std::hypot(dx, dy) > kTapSlopPx) {
-                                    tapTracker_.movedBeyondSlop = true;
-                                }
-                            }
-                            if (!tapTracker_.multiTouchSeen) {
-                                renderer_.onPointerMove(w, h, tf.xs[i], tf.ys[i], bridge);
-                            }
-                            break;
-                        }
-                    }
+                for (int i = 0; i < tf.pointerCount; ++i) {
+                    renderer_.onPointerEvent(w, h, tf.ids[i], eclipse_ds::PointerAction::Move,
+                                             tf.xs[i], tf.ys[i], bridge);
                 }
                 break;
 
             case kActionPointerUp:
-                tapTracker_.multiTouchSeen = true;
-                break;
-
             case kActionUp:
-                renderer_.onPointerUp();
-                if (tapTracker_.active && !tapTracker_.movedBeyondSlop && !tapTracker_.multiTouchSeen) {
-                    renderer_.onTap(w, h, tf.xs[idx], tf.ys[idx], bridge);
-                }
-                tapTracker_.reset();
+                renderer_.onPointerEvent(w, h, tf.ids[idx], eclipse_ds::PointerAction::Up,
+                                         tf.xs[idx], tf.ys[idx], bridge);
                 break;
 
             case kActionCancel:
-                renderer_.onPointerUp();
-                tapTracker_.reset();
+                renderer_.onPointerEvent(w, h, tf.ids[idx], eclipse_ds::PointerAction::Cancel,
+                                         tf.xs[idx], tf.ys[idx], bridge);
                 break;
 
             default:
@@ -500,7 +461,6 @@ private:
     EGLContext eglContext_ = EGL_NO_CONTEXT;
     EGLSurface eglSurface_ = EGL_NO_SURFACE;
     eclipse_ds::CompanionRenderer renderer_;
-    TapTracker tapTracker_;
 
     std::mutex touchMutex_;
     std::deque<TouchFrame> touchQueue_;

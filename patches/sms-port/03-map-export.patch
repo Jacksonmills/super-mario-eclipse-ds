@@ -1,0 +1,11 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -282,7 +282,8 @@
+ target_sources(sms_game PRIVATE ${SMS_PORT_SRC}/savestate_menu.cpp)
+ if(TARGET eclipse_ds_companion)
+   target_sources(sms_game PRIVATE ${ECLIPSE_DS_COMPANION_DIR}/port_hooks/state_export.cpp)
+   target_sources(sms_game PRIVATE ${ECLIPSE_DS_COMPANION_DIR}/port_hooks/hud_mode.cpp)
++  target_sources(sms_game PRIVATE ${ECLIPSE_DS_COMPANION_DIR}/port_hooks/map_export.cpp)
+   target_include_directories(sms_game PRIVATE ${ECLIPSE_DS_COMPANION_DIR}/include ${ECLIPSE_DS_COMPANION_DIR}/port_hooks)
+   target_compile_definitions(sms_game PRIVATE ECLIPSE_DS_COMPANION=1)
+ endif()
