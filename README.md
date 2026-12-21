@@ -62,7 +62,24 @@ Desktop environment options:
 - `SMS_DUAL_SCREEN=0` or `--no-dual-screen` — Launch single-screen (verifies automatic Classic Top HUD fallback).
 - `SMS_COMPANION_SCALE=1|2|3` — Scale the companion window while keeping the AYN Thor ~8:7 aspect ratio.
 - `SMS_ECLIPSE_SRC_DIR=/path/to/eclipse-src` — Reuse a pre-fetched Super Mario Eclipse source checkout across builds.
-- Hotkey **`H`** — Toggle Clean Top / Classic Top HUD live during gameplay.
+- `SMS_CUSTOM_MAPS_DIR=/path/to/custom_maps` — Optional directory of custom/illustrated PNG stage map overrides.
+
+## Custom Map Packs (Optional)
+
+Before running the on-device geometry baker, the companion checks for custom PNG stage map overrides:
+
+- **Android (user-accessible over USB / file manager, no root required)**:
+  `/Android/data/dev.eclipseds.android/files/custom_maps/`
+- **Linux desktop**:
+  `~/.local/share/eclipse-ds/custom_maps/` (or `$SMS_CUSTOM_MAPS_DIR`)
+
+Drop standard RGBA/RGB PNGs using clean human-readable filenames (checked in priority order, with optional matching `.meta` bounds sidecar):
+
+1. `<stageSlug>_e<episode>.png` (e.g., `s01_delfino_plaza_e0.png`)
+2. `<stageSlug>.png` (e.g., `s01_delfino_plaza.png`, `s61_erto_rock.png`)
+3. `s<stageId>_e<episode>.png` (e.g., `s01_e0.png`)
+4. `s<stageId>.png` (e.g., `s01.png`, `s61.png`)
+5. Collision-hash-qualified `<stageKey>.png` (legacy fallback)
 
 ## Building the ARM64 Android APK
 

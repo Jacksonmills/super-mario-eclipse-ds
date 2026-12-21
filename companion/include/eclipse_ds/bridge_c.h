@@ -63,7 +63,15 @@ enum {
     ECLIPSE_DS_ICON_CURSOR = 8,
     ECLIPSE_DS_ICON_CROSS_X = 9,
     ECLIPSE_DS_ICON_SLASH = 10,
-    ECLIPSE_DS_ICON_DIGIT_0 = 11
+    ECLIPSE_DS_ICON_DIGIT_0 = 11,
+    ECLIPSE_DS_ICON_NOZZLE_SPRAY = 21,
+    ECLIPSE_DS_ICON_NOZZLE_HOVER = 22,
+    ECLIPSE_DS_ICON_NOZZLE_ROCKET = 23,
+    ECLIPSE_DS_ICON_NOZZLE_TURBO = 24,
+    ECLIPSE_DS_ICON_NOZZLE_YOSHI = 25,
+    ECLIPSE_DS_ICON_ABILITY_BALLOON = 26,
+    ECLIPSE_DS_ICON_ABILITY_BRUSH = 27,
+    ECLIPSE_DS_ICON_RED_COIN = 28
 };
 
 struct EclipseDsPinRaw {
@@ -176,20 +184,24 @@ uint8_t eclipse_ds_resolve_reset_area_root_stage(uint8_t currentStageId, uint8_t
 int eclipse_ds_stage_supports_episode_select(uint8_t stageId);
 
 /* Submit Quick Deck save-state slot metadata + optional live RGBA thumbnail to companion UI. */
-void eclipse_ds_submit_slot_info_raw(int slotIndex,
-                                     int occupied,
-                                     uint8_t stageId,
-                                     uint8_t episodeId,
-                                     uint8_t activeCharacter,
-                                     uint16_t shines,
-                                     uint16_t blueCoins,
-                                     int64_t createdEpoch,
-                                     int hasExact,
-                                     const char* stageName,
-                                     const char* timestampText,
-                                     uint32_t thumbW,
-                                     uint32_t thumbH,
-                                     const uint8_t* thumbRgba);
+struct EclipseDsSlotInfoRaw {
+    int slotIndex;
+    int occupied;
+    uint8_t stageId;
+    uint8_t episodeId;
+    uint8_t activeCharacter;
+    uint16_t shines;
+    uint16_t blueCoins;
+    int64_t createdEpoch;
+    int hasExact;
+    const char* stageName;
+    const char* timestampText;
+    uint32_t thumbW;
+    uint32_t thumbH;
+    const uint8_t* thumbRgba;
+};
+
+void eclipse_ds_submit_slot_info_raw(const struct EclipseDsSlotInfoRaw* info);
 
 /* Offline stage map baker C ABI (callable from gnu++03 game thread). */
 enum {
@@ -220,6 +232,12 @@ int eclipse_ds_submit_stage_collision(const char* discHash,
                                       const struct EclipseDsMapTriangleRaw* tris,
                                       uint32_t triCount,
                                       uint32_t resolution);
+int eclipse_ds_submit_stage_collision_ex(const char* discHash,
+                                         const char* stageKey,
+                                         uint8_t episodeId,
+                                         const struct EclipseDsMapTriangleRaw* tris,
+                                         uint32_t triCount,
+                                         uint32_t resolution);
 void eclipse_ds_clear_stage_map(void);
 
 #ifdef __cplusplus

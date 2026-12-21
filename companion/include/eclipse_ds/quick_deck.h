@@ -4,7 +4,9 @@
 #include "eclipse_ds/bridge.h"
 #include "eclipse_ds/context_state.h"
 #include "eclipse_ds/disc_assets.h"
+#include "eclipse_ds/hud_mode.h"
 #include "eclipse_ds/hud_strip.h"
+#include "eclipse_ds/map_tab.h"
 
 #include <array>
 #include <cstddef>
@@ -22,6 +24,7 @@ inline constexpr size_t kEclipseExtendedFlagsBytes = 0x90;  // TFlagManager + 0x
 // Hub stage classification & Eclipse Reset Area / Hub destination helpers.
 bool isHubStage(uint8_t stageId);
 bool needsHubReturnConfirmation(const CompanionSnapshot& snap);
+bool needsCharacterSwapConfirmation(const CompanionSnapshot& snap);
 bool stageSupportsEpisodeSelect(uint8_t stageId);
 uint8_t resolveResetAreaRootStage(uint8_t currentStageId, uint8_t prevStageId);
 void resolveHubDestination(uint8_t currentStageId, uint8_t& outAreaId, uint8_t& outEpisodeId);
@@ -96,23 +99,39 @@ struct QuickDeckLayout {
     Rect hubConfirmYesButton{};
     Rect hubConfirmCancelButton{};
 
-    // Row 3: Unlocked Character Switcher (Mario, Luigi, Il Piantissimo, Shadow Mario)
+    // Row 3: Unlocked Character Switcher (Mario, Luigi, Il Piantissimo, Shadow Mario + inline reload confirmation)
     Rect characterSection{};
     std::array<Rect, kQuickDeckCharacterCount> characterButtons{};
+    Rect charSwapConfirmBanner{};
+    Rect charSwapConfirmYesButton{};
+    Rect charSwapConfirmCancelButton{};
 
     // Row 4: Portable Save State Slots (3 slots with screenshot thumbnails & metadata)
     Rect saveSlotsSection{};
     std::array<QuickDeckSlotLayout, kQuickDeckSaveSlots> slots{};
 
-    // Row 5: Experimental Full-RAM Exact Save States Opt-In Gate (hidden by default)
-    Rect experimentalToggleButton{};
-    Rect experimentalWarningBanner{};  // Empty unless experimentalExactStates == true
+    // Compact warning strip shown ONLY when Experimental Exact Save States have been opted in via Settings.
+    Rect experimentalWarningBanner{};
+};
+
+struct SettingsOverlayLayout {
+    Rect card{};
+    Rect headerBar{};
+    Rect closeButton{};
+    Rect hudModeButton{};
+    Rect autoDimButton{};
+    Rect mapRotationButton{};
+    Rect experimentalExactButton{};
+    Rect experimentalWarningBanner{};
 };
 
 QuickDeckLayout computeQuickDeckLayout(const Rect& contentCard,
                                        float uiScale,
                                        bool hubConfirmPending,
+                                       bool charSwapConfirmPending,
                                        bool experimentalExactStates);
+
+SettingsOverlayLayout computeSettingsOverlayLayout(const Rect& contentCard, float uiScale);
 
 struct QuickDeckCharacterEntry {
     CharacterId id = CharacterId::Mario;
@@ -128,19 +147,33 @@ std::array<QuickDeckCharacterEntry, kQuickDeckCharacterCount> buildQuickDeckChar
 class QuickDeckController {
 public:
     QuickDeckLayout computeLayout(const Rect& contentCard, float uiScale) const;
+    SettingsOverlayLayout computeSettingsLayout(const Rect& contentCard, float uiScale) const;
 
     void syncSnapshot(const CompanionSnapshot& snap);
+    void tick(float dtSeconds);
+
+    bool isSettingsOpen() const { return settingsOpen_; }
+    void openSettings();
+    void closeSettings();
 
     bool isHubConfirmPending() const { return hubConfirmPending_; }
     void cancelHubConfirm();
 
+    bool isCharSwapConfirmPending() const { return charSwapConfirmPending_; }
+    CharacterId pendingSwapCharacter() const { return pendingSwapChar_; }
+    void cancelCharSwapConfirm();
+    void cancelPendingModals();
+
     bool isExperimentalExactStatesEnabled() const { return experimentalExactStates_; }
-    void setExperimentalExactStates(bool enabled, CompanionBridge* bridge = nullptr);
+    void setExperimentalExactStates(bool enabled,
+                                    CompanionBridge* bridge = nullptr,
+                                    HudModeController* hudCfg = nullptr);
 
     const std::string& statusMessage() const { return statusMessage_; }
+    float statusToastAlpha() const;
 
-    // Handles a pointer/touch tap inside the Quick Deck content card.
-    // Returns true if the tap hit any Quick Deck control.
+    // Handles a pointer/touch tap inside the Quick Deck content card (or open Settings overlay).
+    // Returns true if the tap hit any control.
     bool onTap(const Rect& contentCard,
                float uiScale,
                float x,
@@ -148,12 +181,20 @@ public:
                const CompanionSnapshot& snap,
                CompanionBridge& bridge,
                OledPowerController& powerCtrl,
-               const QuickDeckSlotStore& slots);
+               const QuickDeckSlotStore& slots,
+               MapCameraState* mapCam = nullptr,
+               HudModeController* hudCfg = nullptr);
 
 private:
+    void showStatusToast(std::string message);
+
+    bool settingsOpen_ = false;
     bool hubConfirmPending_ = false;
+    bool charSwapConfirmPending_ = false;
+    CharacterId pendingSwapChar_ = CharacterId::Mario;
     bool experimentalExactStates_ = false;
     std::string statusMessage_;
+    float statusToastTimer_ = 0.0f;
 };
 
 }  // namespace eclipse_ds

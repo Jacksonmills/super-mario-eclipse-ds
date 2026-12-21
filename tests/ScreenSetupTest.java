@@ -276,6 +276,20 @@ public final class ScreenSetupTest {
                 "Writes clean top_hud_mode to eclipse_ds.cfg");
             String updatedText = new String(Files.readAllBytes(companionCfg.toPath()), java.nio.charset.StandardCharsets.UTF_8);
             check(updatedText.contains("other_key = 42"), "Updating top_hud_mode preserves unrelated keys");
+
+            // Experimental Exact Save States opt-in sync in eclipse_ds.cfg
+            check(ScreenSetupStore.readCompanionExperimentalExactStates(companionCfg) == null,
+                "Absent experimental_exact_states returns null");
+            ScreenSetupStore.writeCompanionExperimentalExactStates(companionCfg, true);
+            checkEquals(Boolean.TRUE, ScreenSetupStore.readCompanionExperimentalExactStates(companionCfg),
+                "Reads experimental_exact_states=1 back as true");
+            checkEquals(Boolean.TRUE, ScreenSetupStore.readCompanionTopHudClean(companionCfg),
+                "Writing experimental_exact_states preserves top_hud_mode");
+            ScreenSetupStore.writeCompanionExperimentalExactStates(companionCfg, false);
+            checkEquals(Boolean.FALSE, ScreenSetupStore.readCompanionExperimentalExactStates(companionCfg),
+                "Reads experimental_exact_states=0 back as false");
+            String afterExact = new String(Files.readAllBytes(companionCfg.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            check(afterExact.contains("other_key = 42"), "Updating experimental_exact_states preserves unrelated keys");
             companionCfg.delete();
         } finally {
             if (cfgFile.exists()) cfgFile.delete();

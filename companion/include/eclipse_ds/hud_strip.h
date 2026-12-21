@@ -2,6 +2,7 @@
 #define ECLIPSE_DS_HUD_STRIP_H
 
 #include "eclipse_ds/bridge.h"
+#include "eclipse_ds/disc_assets.h"
 
 #include <string>
 
@@ -27,8 +28,10 @@ struct HudStripModel {
     std::string characterName;
     bool usingFludd = false;
     NozzleKind nozzle = NozzleKind::None;
+    DiscIconId abilityIcon = DiscIconId::NozzleHover;
     std::string abilityLabel;
     float abilityRatio = 0.0f;
+    uint8_t abilityCount = 0;
     int coins = 0;
     std::string coinsText;
     bool showRedCoins = false;

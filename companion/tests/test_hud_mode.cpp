@@ -222,7 +222,42 @@ void testPreferencePersistenceAcrossSessions() {
         CHECK(session4.effectiveMode() == eclipse_ds::TopHudMode::CleanTop);
     }
 
-    // 5. Default config path resolution prefers SMS_ECLIPSE_DS_CONFIG, then SMS_SETTINGS sibling,
+    // 5. Companion settings keys (experimental_exact_states, auto_dim_preset, map_default_orientation)
+    //    default safely and persist cleanly across sessions alongside top_hud_mode.
+    {
+        const std::string settingsCfg = (tempRoot / "settings_roundtrip.cfg").string();
+        {
+            eclipse_ds::HudModeController s1(settingsCfg);
+            s1.loadFromDisk();
+            CHECK(!s1.experimentalExactStates());
+            CHECK(s1.autoDimPreset() == eclipse_ds::AutoDimPreset::Off);
+            CHECK(s1.mapDefaultOrientation() == eclipse_ds::MapOrientation::NorthUp);
+
+            CHECK(s1.setExperimentalExactStates(true, true));
+            CHECK(s1.setAutoDimPreset(eclipse_ds::AutoDimPreset::Sec30, true));
+            CHECK(s1.setMapDefaultOrientation(eclipse_ds::MapOrientation::HeadingUp, true));
+            CHECK(s1.setRequestedMode(eclipse_ds::TopHudMode::ClassicTop, true));
+        }
+        {
+            eclipse_ds::HudModeController s2(settingsCfg);
+            CHECK(s2.loadFromDisk());
+            CHECK(s2.experimentalExactStates());
+            CHECK(s2.autoDimPreset() == eclipse_ds::AutoDimPreset::Sec30);
+            CHECK(s2.mapDefaultOrientation() == eclipse_ds::MapOrientation::HeadingUp);
+            CHECK(s2.requestedMode() == eclipse_ds::TopHudMode::ClassicTop);
+
+            CHECK(s2.setExperimentalExactStates(false, true));
+        }
+        {
+            eclipse_ds::HudModeController s3(settingsCfg);
+            CHECK(s3.loadFromDisk());
+            CHECK(!s3.experimentalExactStates());
+            CHECK(s3.autoDimPreset() == eclipse_ds::AutoDimPreset::Sec30);
+            CHECK(s3.mapDefaultOrientation() == eclipse_ds::MapOrientation::HeadingUp);
+        }
+    }
+
+    // 6. Default config path resolution prefers SMS_ECLIPSE_DS_CONFIG, then SMS_SETTINGS sibling,
     //    then SMS_SAVE_DIR sibling.
     {
         const std::string explicitPath = (tempRoot / "custom.cfg").string();
@@ -310,6 +345,16 @@ void testCAbiHudBridgeIntegration() {
     eclipse_ds_hud_init_with_default(freshSeedCfg.c_str(),
                                      static_cast<int32_t>(eclipse_ds::TopHudMode::ClassicTop));
     CHECK(eclipse_ds_get_effective_top_hud() == static_cast<uint8_t>(eclipse_ds::TopHudMode::CleanTop));
+
+    // Experimental Exact Save States persists via eclipse_ds.cfg and syncs into CompanionBridge on init.
+    CHECK(eclipse_ds_is_experimental_exact_states_enabled() == 0);
+    eclipse_ds_set_experimental_exact_states_enabled(1);
+    CHECK(eclipse_ds_is_experimental_exact_states_enabled() == 1);
+    bridge.setExperimentalExactStates(false);
+    eclipse_ds_hud_init_with_path(freshSeedCfg.c_str());
+    CHECK(eclipse_ds_is_experimental_exact_states_enabled() == 1);
+    eclipse_ds_set_experimental_exact_states_enabled(0);
+    CHECK(eclipse_ds_is_experimental_exact_states_enabled() == 0);
 
     fs::remove_all(tempRoot, ec);
 }

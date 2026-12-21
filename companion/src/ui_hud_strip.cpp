@@ -1,4 +1,5 @@
 #include "eclipse_ds/hud_strip.h"
+#include "eclipse_ds/character_meta.h"
 #include "eclipse_ds/quick_deck.h"
 
 #include <algorithm>
@@ -12,20 +13,6 @@ float clamp01(float v) {
     if (v < 0.0f) return 0.0f;
     if (v > 1.0f) return 1.0f;
     return v;
-}
-
-const char* characterDisplayName(CharacterId id) {
-    switch (id) {
-    case CharacterId::Mario:
-        return "Mario";
-    case CharacterId::Luigi:
-        return "Luigi";
-    case CharacterId::Piantissimo:
-        return "Piantissimo";
-    case CharacterId::ShadowMario:
-        return "Shadow Mario";
-    }
-    return "Mario";
 }
 
 const char* nozzleDisplayLabel(NozzleKind nozzle) {
@@ -46,6 +33,25 @@ const char* nozzleDisplayLabel(NozzleKind nozzle) {
         return "NO FLUDD";
     }
     return "FLUDD";
+}
+
+DiscIconId nozzleDiscIcon(NozzleKind nozzle) {
+    switch (nozzle) {
+    case NozzleKind::Spray:
+        return DiscIconId::NozzleSpray;
+    case NozzleKind::Hover:
+    case NozzleKind::Underwater:
+        return DiscIconId::NozzleHover;
+    case NozzleKind::Rocket:
+        return DiscIconId::NozzleRocket;
+    case NozzleKind::Turbo:
+        return DiscIconId::NozzleTurbo;
+    case NozzleKind::Yoshi:
+        return DiscIconId::NozzleYoshi;
+    case NozzleKind::None:
+        return DiscIconId::NozzleSpray;
+    }
+    return DiscIconId::NozzleSpray;
 }
 
 std::string formatInt(int value) {
@@ -73,28 +79,30 @@ HudStripModel buildHudStripModel(const CompanionSnapshot& snap) {
         out.livesText = buf;
     }
 
-    if (snap.activeCharacter <= static_cast<uint8_t>(CharacterId::ShadowMario)) {
-        out.character = static_cast<CharacterId>(snap.activeCharacter);
-    } else {
-        out.character = CharacterId::Mario;
-    }
-    out.characterName = characterDisplayName(out.character);
+    const CharacterMeta& cm = characterMetaFromRaw(snap.activeCharacter);
+    out.character = cm.id;
+    out.characterName = cm.displayName;
 
     out.usingFludd = snap.hasFludd;
+    out.abilityCount = snap.abilityCount;
     if (out.character == CharacterId::Piantissimo && !snap.hasFludd) {
         out.nozzle = NozzleKind::None;
+        out.abilityIcon = DiscIconId::AbilityBalloon;
         out.abilityLabel = "BALLOONS";
         out.abilityRatio = clamp01(snap.abilityChargeRatio);
     } else if (out.character == CharacterId::ShadowMario && !snap.hasFludd) {
         out.nozzle = NozzleKind::None;
+        out.abilityIcon = DiscIconId::AbilityBrush;
         out.abilityLabel = "BRUSH";
         out.abilityRatio = clamp01(snap.abilityChargeRatio);
     } else if (snap.hasFludd) {
         out.nozzle = static_cast<NozzleKind>(snap.secondaryNozzle);
+        out.abilityIcon = nozzleDiscIcon(out.nozzle);
         out.abilityLabel = nozzleDisplayLabel(out.nozzle);
         out.abilityRatio = clamp01(snap.fluddWaterRatio);
     } else {
         out.nozzle = NozzleKind::None;
+        out.abilityIcon = DiscIconId::NozzleSpray;
         out.abilityLabel = "NO FLUDD";
         out.abilityRatio = 0.0f;
     }
@@ -195,7 +203,7 @@ CompanionLayout computeCompanionLayout(int surfaceWidth, int surfaceHeight) {
         std::max(16.0f, layout.content.w - 2.0f * cardPad),
         std::max(16.0f, layout.content.h - cardPad),
     };
-    const QuickDeckLayout deckLayout = computeQuickDeckLayout(contentCard, layout.uiScale, false, false);
+    const QuickDeckLayout deckLayout = computeQuickDeckLayout(contentCard, layout.uiScale, false, false, false);
     layout.quickDeckHudToggle = deckLayout.hudModeButton;
 
     return layout;

@@ -105,7 +105,7 @@ public class GameActivity extends SDLActivity implements DisplayManager.DisplayL
     }
 
     @Override protected String[] getArguments() {
-        AppStorage storage = new AppStorage(getFilesDir());
+        AppStorage storage = new AppStorage(getFilesDir(), getExternalFilesDir("custom_maps"));
         storage.ensureDirectories();
         ArrayList<String> args = new ArrayList<>();
         args.add("--data"); args.add(storage.gameDir().getAbsolutePath());
@@ -140,7 +140,7 @@ public class GameActivity extends SDLActivity implements DisplayManager.DisplayL
         super.onCreate(state);
         if (!mBrokenLibraries) {
             CompanionNative.markLoaded();
-            AppStorage storage = new AppStorage(getFilesDir());
+            AppStorage storage = new AppStorage(getFilesDir(), getExternalFilesDir("custom_maps"));
             storage.ensureDirectories();
             screenSetup = ScreenSetupStore.load(new File(getFilesDir(), ScreenSetupStore.FILE_NAME));
             CompanionNative.nativeSetMapDirectories(

@@ -170,6 +170,7 @@ void eclipse_ds_hud_init_with_path(const char* configPath) {
     eclipse_ds::CompanionBridge& bridge = eclipse_ds::globalBridge();
     ctrl.setSecondaryDisplayActive(bridge.isSecondaryDisplayActive());
     bridge.setRequestedTopHudMode(ctrl.requestedMode());
+    bridge.setExperimentalExactStates(ctrl.experimentalExactStates());
 }
 
 void eclipse_ds_hud_init_with_default(const char* configPath, int32_t defaultMode) {
@@ -189,6 +190,7 @@ void eclipse_ds_hud_init_with_default(const char* configPath, int32_t defaultMod
     eclipse_ds::CompanionBridge& bridge = eclipse_ds::globalBridge();
     ctrl.setSecondaryDisplayActive(bridge.isSecondaryDisplayActive());
     bridge.setRequestedTopHudMode(ctrl.requestedMode());
+    bridge.setExperimentalExactStates(ctrl.experimentalExactStates());
 }
 
 void eclipse_ds_hud_init(void) {
@@ -286,7 +288,10 @@ int eclipse_ds_is_experimental_exact_states_enabled(void) {
 }
 
 void eclipse_ds_set_experimental_exact_states_enabled(int enabled) {
-    eclipse_ds::globalBridge().setExperimentalExactStates(enabled != 0);
+    const bool on = (enabled != 0);
+    eclipse_ds::globalBridge().setExperimentalExactStates(on);
+    std::lock_guard<std::mutex> lock(g_hudCtrlMutex);
+    eclipse_ds::globalHudModeController().setExperimentalExactStates(on, true);
 }
 
 int eclipse_ds_serialize_eclipse_extras_raw(uint8_t activeCharacter,
@@ -333,50 +338,37 @@ int eclipse_ds_stage_supports_episode_select(uint8_t stageId) {
     return eclipse_ds::stageSupportsEpisodeSelect(stageId) ? 1 : 0;
 }
 
-void eclipse_ds_submit_slot_info_raw(int slotIndex,
-                                     int occupied,
-                                     uint8_t stageId,
-                                     uint8_t episodeId,
-                                     uint8_t activeCharacter,
-                                     uint16_t shines,
-                                     uint16_t blueCoins,
-                                     int64_t createdEpoch,
-                                     int hasExact,
-                                     const char* stageName,
-                                     const char* timestampText,
-                                     uint32_t thumbW,
-                                     uint32_t thumbH,
-                                     const uint8_t* thumbRgba) {
-    if (slotIndex < 0 || slotIndex >= eclipse_ds::kQuickDeckSaveSlots) {
+void eclipse_ds_submit_slot_info_raw(const struct EclipseDsSlotInfoRaw* raw) {
+    if (!raw || raw->slotIndex < 0 || raw->slotIndex >= eclipse_ds::kQuickDeckSaveSlots) {
         return;
     }
-    if (!occupied) {
-        eclipse_ds::globalQuickDeckSlots().clearSlot(slotIndex);
+    if (!raw->occupied) {
+        eclipse_ds::globalQuickDeckSlots().clearSlot(raw->slotIndex);
         return;
     }
     eclipse_ds::QuickDeckSlotInfo info{};
     info.occupied = true;
-    info.slotIndex = slotIndex;
-    info.stageId = stageId;
-    info.episodeId = episodeId;
-    info.activeCharacter = activeCharacter;
-    info.shines = shines;
-    info.blueCoins = blueCoins;
-    info.createdEpoch = createdEpoch;
-    info.hasExact = (hasExact != 0);
-    if (stageName) {
-        info.stageName = stageName;
+    info.slotIndex = raw->slotIndex;
+    info.stageId = raw->stageId;
+    info.episodeId = raw->episodeId;
+    info.activeCharacter = raw->activeCharacter;
+    info.shines = raw->shines;
+    info.blueCoins = raw->blueCoins;
+    info.createdEpoch = raw->createdEpoch;
+    info.hasExact = (raw->hasExact != 0);
+    if (raw->stageName) {
+        info.stageName = raw->stageName;
     }
-    if (timestampText) {
-        info.timestampText = timestampText;
+    if (raw->timestampText) {
+        info.timestampText = raw->timestampText;
     }
-    if (thumbRgba && thumbW > 0 && thumbH > 0) {
-        const size_t bytes = static_cast<size_t>(thumbW) * static_cast<size_t>(thumbH) * 4u;
-        info.thumbnail.width = thumbW;
-        info.thumbnail.height = thumbH;
-        info.thumbnail.rgba.assign(thumbRgba, thumbRgba + bytes);
+    if (raw->thumbRgba && raw->thumbW > 0 && raw->thumbH > 0) {
+        const size_t bytes = static_cast<size_t>(raw->thumbW) * static_cast<size_t>(raw->thumbH) * 4u;
+        info.thumbnail.width = raw->thumbW;
+        info.thumbnail.height = raw->thumbH;
+        info.thumbnail.rgba.assign(raw->thumbRgba, raw->thumbRgba + bytes);
     }
-    eclipse_ds::globalQuickDeckSlots().setSlot(slotIndex, info);
+    eclipse_ds::globalQuickDeckSlots().setSlot(raw->slotIndex, info);
 }
 
 void eclipse_ds_set_map_directories(const char* customMapsDir, const char* cacheRootDir) {
@@ -416,6 +408,15 @@ int eclipse_ds_submit_stage_collision(const char* discHash,
                                       const struct EclipseDsMapTriangleRaw* tris,
                                       uint32_t triCount,
                                       uint32_t resolution) {
+    return eclipse_ds_submit_stage_collision_ex(discHash, stageKey, 0xFFu, tris, triCount, resolution);
+}
+
+int eclipse_ds_submit_stage_collision_ex(const char* discHash,
+                                         const char* stageKey,
+                                         uint8_t episodeId,
+                                         const struct EclipseDsMapTriangleRaw* tris,
+                                         uint32_t triCount,
+                                         uint32_t resolution) {
     if (!stageKey || !stageKey[0]) {
         return ECLIPSE_DS_MAP_SOURCE_FAILED;
     }
@@ -448,7 +449,8 @@ int eclipse_ds_submit_stage_collision(const char* discHash,
                                         converted.empty() ? nullptr : converted.data(),
                                         converted.size(),
                                         res,
-                                        baked)) {
+                                        baked,
+                                        episodeId)) {
         return ECLIPSE_DS_MAP_SOURCE_FAILED;
     }
     eclipse_ds::globalStageMapStore().setActiveMap(baked);

@@ -46,7 +46,15 @@ enum class DiscIconId : uint8_t {
     Digit7 = 18,
     Digit8 = 19,
     Digit9 = 20,
-    Count = 21,
+    NozzleSpray = 21,
+    NozzleHover = 22,
+    NozzleRocket = 23,
+    NozzleTurbo = 24,
+    NozzleYoshi = 25,
+    AbilityBalloon = 26,
+    AbilityBrush = 27,
+    RedCoin = 28,
+    Count = 29,
 };
 
 struct RgbaImage {

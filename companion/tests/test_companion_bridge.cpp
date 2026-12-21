@@ -1,5 +1,6 @@
 #include "eclipse_ds/bridge.h"
 #include "eclipse_ds/bridge_c.h"
+#include "eclipse_ds/character_meta.h"
 #include "eclipse_ds/disc_assets.h"
 #include "eclipse_ds/hud_strip.h"
 
@@ -270,6 +271,7 @@ void testHudStripModelFormatting() {
     CHECK(m.livesText == "x14");
     CHECK(m.characterName == "Mario");
     CHECK(m.abilityLabel == "ROCKET");
+    CHECK(m.abilityIcon == eclipse_ds::DiscIconId::NozzleRocket);
     CHECK(std::fabs(m.abilityRatio - 0.65f) < 1e-4f);
     CHECK(m.coinsText == "87");
     CHECK(m.showRedCoins);
@@ -291,16 +293,21 @@ void testHudStripModelFormatting() {
     const eclipse_ds::HudStripModel pianti = eclipse_ds::buildHudStripModel(snap);
     CHECK(pianti.characterName == "Piantissimo");
     CHECK(pianti.abilityLabel == "BALLOONS");
+    CHECK(pianti.abilityIcon == eclipse_ds::DiscIconId::AbilityBalloon);
+    CHECK(pianti.abilityCount == 3);
     CHECK(std::fabs(pianti.abilityRatio - 0.75f) < 1e-4f);
 
     snap.activeCharacter = static_cast<uint8_t>(eclipse_ds::CharacterId::ShadowMario);
     snap.hasFludd = false;
     snap.abilityChargeRatio = 1.0f;
+    snap.abilityCount = 1;
     const eclipse_ds::HudStripModel sm = eclipse_ds::buildHudStripModel(snap);
     CHECK(sm.characterName == "Shadow Mario");
     CHECK(sm.abilityLabel == "BRUSH");
+    CHECK(sm.abilityIcon == eclipse_ds::DiscIconId::AbilityBrush);
+    CHECK(sm.abilityCount == 1);
 
-    // Clamping out-of-range values.
+    // Clamping out-of-range values & other FLUDD nozzle icons.
     snap.health = 99;
     snap.totalShines = 999;
     snap.totalBlueCoins = 999;
@@ -311,9 +318,23 @@ void testHudStripModelFormatting() {
     const eclipse_ds::HudStripModel clamped = eclipse_ds::buildHudStripModel(snap);
     CHECK(clamped.health == 8);
     CHECK(clamped.abilityLabel == "TURBO");
+    CHECK(clamped.abilityIcon == eclipse_ds::DiscIconId::NozzleTurbo);
     CHECK(std::fabs(clamped.abilityRatio - 1.0f) < 1e-4f);
     CHECK(clamped.totalShinesText == "240/240");
     CHECK(clamped.totalBlueCoinsText == "420/420");
+
+    snap.secondaryNozzle = static_cast<uint8_t>(eclipse_ds::NozzleKind::Hover);
+    CHECK(eclipse_ds::buildHudStripModel(snap).abilityIcon == eclipse_ds::DiscIconId::NozzleHover);
+    snap.secondaryNozzle = static_cast<uint8_t>(eclipse_ds::NozzleKind::Spray);
+    CHECK(eclipse_ds::buildHudStripModel(snap).abilityIcon == eclipse_ds::DiscIconId::NozzleSpray);
+    snap.secondaryNozzle = static_cast<uint8_t>(eclipse_ds::NozzleKind::Yoshi);
+    CHECK(eclipse_ds::buildHudStripModel(snap).abilityIcon == eclipse_ds::DiscIconId::NozzleYoshi);
+
+    // Centralized CharacterMeta table covers all 4 characters consistently.
+    CHECK(std::strcmp(eclipse_ds::characterMeta(eclipse_ds::CharacterId::Mario).shortLabel, "MARIO") == 0);
+    CHECK(eclipse_ds::characterMeta(eclipse_ds::CharacterId::Luigi).icon == eclipse_ds::DiscIconId::CharLuigi);
+    CHECK(eclipse_ds::characterMeta(eclipse_ds::CharacterId::Piantissimo).unlockBit == eclipse_ds::kCharBitPiantissimo);
+    CHECK(std::strcmp(eclipse_ds::characterMeta(eclipse_ds::CharacterId::ShadowMario).badgeCode, "SM") == 0);
 }
 
 void testAspectAwareLayoutAcrossDisplayRatios() {

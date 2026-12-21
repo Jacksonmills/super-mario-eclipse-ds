@@ -2,13 +2,17 @@
 #include "eclipse_ds/bridge.h"
 #include "eclipse_ds/bridge_c.h"
 #include "eclipse_ds/context_state.h"
+#include "eclipse_ds/hud_mode.h"
 #include "eclipse_ds/hud_strip.h"
+#include "eclipse_ds/map_tab.h"
 #include "eclipse_ds/quick_deck.h"
 #include "eclipse_ds/renderer.h"
 
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -345,14 +349,26 @@ void testPortableSaveSlotsAndExtendedFlagsSerialization() {
     CHECK(cmd.arg0 == 0);
 }
 
-void testExperimentalExactStatesGateAndGameRejection() {
+void testExperimentalExactStatesInSettingsOverlayAndGameRejection() {
+    namespace fs = std::filesystem;
+    const fs::path tempRoot = fs::temp_directory_path() /
+        ("eclipse_ds_qd_settings_test_" + std::to_string(static_cast<long>(::getpid())));
+    std::error_code ec;
+    fs::remove_all(tempRoot, ec);
+    const std::string cfgPath = (tempRoot / "eclipse_ds.cfg").string();
+
+    eclipse_ds::HudModeController hudCfg(cfgPath);
+    hudCfg.loadFromDisk();
+
     eclipse_ds::CompanionBridge bridge;
     eclipse_ds::OledPowerController powerCtrl;
+    eclipse_ds::MapCameraState mapCam{};
     eclipse_ds::QuickDeckSlotStore store;
     eclipse_ds::QuickDeckController deck;
 
-    // Hidden by default on both UI controller and CompanionBridge.
+    // Hidden by default on Quick Deck, Settings, and CompanionBridge.
     CHECK(!deck.isExperimentalExactStatesEnabled());
+    CHECK(!deck.isSettingsOpen());
     CHECK(!bridge.isExperimentalExactStatesEnabled());
 
     const eclipse_ds::Rect card{12.0f, 100.0f, 596.0f, 360.0f};
@@ -363,7 +379,7 @@ void testExperimentalExactStatesGateAndGameRejection() {
         CHECK(hiddenLayout.slots[static_cast<size_t>(i)].exactLoadButton.w == 0.0f);
     }
 
-    // Populate slot 0 with an exact state so we can test LoadExactState once enabled.
+    // Populate slot 0 with an exact state so we can test LoadExactState once opted in via Settings.
     eclipse_ds::QuickDeckSlotInfo slot0{};
     slot0.occupied = true;
     slot0.hasExact = true;
@@ -374,13 +390,68 @@ void testExperimentalExactStatesGateAndGameRejection() {
     snap.phase = eclipse_ds::GamePhase::InStage;
     snap.stageId = 2;
 
-    // Tapping opt-in experimental toggle enables warning banner & Exact buttons and syncs bridge.
+    // 1. Tapping SETTINGS on Quick Deck opens the live in-companion Settings overlay (does NOT leave game).
     CHECK(deck.onTap(card, 1.0f,
-                     midX(hiddenLayout.experimentalToggleButton),
-                     midY(hiddenLayout.experimentalToggleButton),
-                     snap, bridge, powerCtrl, store));
+                     midX(hiddenLayout.portSettingsButton),
+                     midY(hiddenLayout.portSettingsButton),
+                     snap, bridge, powerCtrl, store, &mapCam, &hudCfg));
+    CHECK(deck.isSettingsOpen());
+    eclipse_ds::CompanionCommand cmd{};
+    CHECK(!bridge.popCommand(cmd));
+
+    // 2. Inside Settings overlay: test Top HUD Mode, Auto-Dim, Map Default Rotation, and Experimental Exact toggle.
+    const auto settingsLayout = deck.computeSettingsLayout(card, 1.0f);
+    CHECK(settingsLayout.experimentalWarningBanner.w > 0.0f);
+    CHECK(settingsLayout.hudModeButton.w > 0.0f);
+    CHECK(settingsLayout.autoDimButton.w > 0.0f);
+    CHECK(settingsLayout.mapRotationButton.w > 0.0f);
+    CHECK(settingsLayout.experimentalExactButton.w > 0.0f);
+    CHECK(settingsLayout.closeButton.w > 0.0f);
+
+    // Toggle Top HUD Mode -> emits SetTopHudMode(ClassicTop)
+    bridge.setRequestedTopHudMode(eclipse_ds::TopHudMode::CleanTop);
+    CHECK(deck.onTap(card, 1.0f, midX(settingsLayout.hudModeButton), midY(settingsLayout.hudModeButton),
+                     snap, bridge, powerCtrl, store, &mapCam, &hudCfg));
+    CHECK(bridge.popCommand(cmd));
+    CHECK(cmd.type == eclipse_ds::CommandType::SetTopHudMode);
+    CHECK(cmd.arg0 == static_cast<int32_t>(eclipse_ds::TopHudMode::ClassicTop));
+
+    // Cycle Auto-Dim -> Off -> 15s and persists to eclipse_ds.cfg
+    CHECK(powerCtrl.autoDimPreset() == eclipse_ds::AutoDimPreset::Off);
+    CHECK(deck.onTap(card, 1.0f, midX(settingsLayout.autoDimButton), midY(settingsLayout.autoDimButton),
+                     snap, bridge, powerCtrl, store, &mapCam, &hudCfg));
+    CHECK(powerCtrl.autoDimPreset() == eclipse_ds::AutoDimPreset::Sec15);
+    CHECK(hudCfg.autoDimPreset() == eclipse_ds::AutoDimPreset::Sec15);
+
+    // Toggle Map Default Rotation -> NorthUp -> HeadingUp and persists to eclipse_ds.cfg
+    CHECK(mapCam.orientation == eclipse_ds::MapOrientation::NorthUp);
+    CHECK(deck.onTap(card, 1.0f, midX(settingsLayout.mapRotationButton), midY(settingsLayout.mapRotationButton),
+                     snap, bridge, powerCtrl, store, &mapCam, &hudCfg));
+    CHECK(mapCam.orientation == eclipse_ds::MapOrientation::HeadingUp);
+    CHECK(hudCfg.mapDefaultOrientation() == eclipse_ds::MapOrientation::HeadingUp);
+
+    // Opt in to Experimental Exact Save States inside Settings -> updates bridge & persists to eclipse_ds.cfg!
+    CHECK(deck.onTap(card, 1.0f,
+                     midX(settingsLayout.experimentalExactButton),
+                     midY(settingsLayout.experimentalExactButton),
+                     snap, bridge, powerCtrl, store, &mapCam, &hudCfg));
     CHECK(deck.isExperimentalExactStatesEnabled());
     CHECK(bridge.isExperimentalExactStatesEnabled());
+    CHECK(hudCfg.experimentalExactStates());
+
+    // Verify all persisted Settings survive reload from disk!
+    {
+        eclipse_ds::HudModeController reloaded(cfgPath);
+        CHECK(reloaded.loadFromDisk());
+        CHECK(reloaded.experimentalExactStates());
+        CHECK(reloaded.autoDimPreset() == eclipse_ds::AutoDimPreset::Sec15);
+        CHECK(reloaded.mapDefaultOrientation() == eclipse_ds::MapOrientation::HeadingUp);
+    }
+
+    // Close Settings overlay -> returns to Quick Deck where EX SAVE / EX LOAD & warning are now visible.
+    CHECK(deck.onTap(card, 1.0f, midX(settingsLayout.closeButton), midY(settingsLayout.closeButton),
+                     snap, bridge, powerCtrl, store, &mapCam, &hudCfg));
+    CHECK(!deck.isSettingsOpen());
 
     const auto shownLayout = deck.computeLayout(card, 1.0f);
     CHECK(shownLayout.experimentalWarningBanner.w > 0.0f);
@@ -390,8 +461,7 @@ void testExperimentalExactStatesGateAndGameRejection() {
     CHECK(deck.onTap(card, 1.0f,
                      midX(shownLayout.slots[0].exactSaveButton),
                      midY(shownLayout.slots[0].exactSaveButton),
-                     snap, bridge, powerCtrl, store));
-    eclipse_ds::CompanionCommand cmd{};
+                     snap, bridge, powerCtrl, store, &mapCam, &hudCfg));
     CHECK(bridge.popCommand(cmd));
     CHECK(cmd.type == eclipse_ds::CommandType::SaveExactState);
     CHECK(cmd.arg0 == 0);
@@ -399,7 +469,7 @@ void testExperimentalExactStatesGateAndGameRejection() {
     CHECK(deck.onTap(card, 1.0f,
                      midX(shownLayout.slots[0].exactLoadButton),
                      midY(shownLayout.slots[0].exactLoadButton),
-                     snap, bridge, powerCtrl, store));
+                     snap, bridge, powerCtrl, store, &mapCam, &hudCfg));
     CHECK(bridge.popCommand(cmd));
     CHECK(cmd.type == eclipse_ds::CommandType::LoadExactState);
     CHECK(cmd.arg0 == 0);
@@ -429,6 +499,8 @@ void testExperimentalExactStatesGateAndGameRejection() {
     CHECK(eclipse_ds_exec_command_with_callbacks(
               static_cast<uint8_t>(eclipse_ds::CommandType::LoadExactState), 2, &live, &cb) == 1);
     CHECK(backend.loadExactCalls == 1 && backend.lastSlot == 2);
+
+    fs::remove_all(tempRoot, ec);
 }
 
 void testCharacterSwitcherFilteringAndGameThreadValidation() {
@@ -467,12 +539,41 @@ void testCharacterSwitcherFilteringAndGameThreadValidation() {
                      snap, bridge, powerCtrl, store));
     CHECK(!bridge.popCommand(cmd));
 
-    // Tapping unlocked Luigi (1) dispatches SwapCharacter(1).
+    // Tapping unlocked Luigi (1) mid-stage shows inline stage-reload confirmation first!
     CHECK(deck.onTap(card, 1.0f, midX(layout.characterButtons[1]), midY(layout.characterButtons[1]),
                      snap, bridge, powerCtrl, store));
+    CHECK(deck.isCharSwapConfirmPending());
+    CHECK(deck.pendingSwapCharacter() == eclipse_ds::CharacterId::Luigi);
+    CHECK(!bridge.popCommand(cmd));
+
+    // Tapping Cancel dismisses confirmation without emitting SwapCharacter.
+    const auto swapConfirmLayout = deck.computeLayout(card, 1.0f);
+    CHECK(swapConfirmLayout.charSwapConfirmBanner.w > 0.0f);
+    CHECK(swapConfirmLayout.charSwapConfirmYesButton.w > 0.0f);
+    CHECK(swapConfirmLayout.charSwapConfirmCancelButton.w > 0.0f);
+    CHECK(deck.onTap(card, 1.0f,
+                     midX(swapConfirmLayout.charSwapConfirmCancelButton),
+                     midY(swapConfirmLayout.charSwapConfirmCancelButton),
+                     snap, bridge, powerCtrl, store));
+    CHECK(!deck.isCharSwapConfirmPending());
+    CHECK(!bridge.popCommand(cmd));
+
+    // Tapping Luigi again and confirming dispatches SwapCharacter(1) and shows visible status toast!
+    CHECK(deck.onTap(card, 1.0f, midX(layout.characterButtons[1]), midY(layout.characterButtons[1]),
+                     snap, bridge, powerCtrl, store));
+    CHECK(deck.isCharSwapConfirmPending());
+    CHECK(deck.onTap(card, 1.0f,
+                     midX(swapConfirmLayout.charSwapConfirmYesButton),
+                     midY(swapConfirmLayout.charSwapConfirmYesButton),
+                     snap, bridge, powerCtrl, store));
+    CHECK(!deck.isCharSwapConfirmPending());
     CHECK(bridge.popCommand(cmd));
     CHECK(cmd.type == eclipse_ds::CommandType::SwapCharacter);
     CHECK(cmd.arg0 == static_cast<int32_t>(eclipse_ds::CharacterId::Luigi));
+    CHECK(deck.statusToastAlpha() > 0.9f);
+    CHECK(!deck.statusMessage().empty());
+    deck.tick(4.0f);
+    CHECK(deck.statusToastAlpha() == 0.0f);
 
     // Game-thread executor strictly enforces LIVE save unlock flags (even if UI were bypassed!).
     FakeGameBackend backend{};
@@ -607,10 +708,21 @@ void testUtilityControlsRendererWiringAndLayoutInvariants() {
     CHECK(renderer.onTap(620, 540, midX(deckLayout.autoDimButton), midY(deckLayout.autoDimButton), bridge));
     CHECK(renderer.powerController().autoDimPreset() == eclipse_ds::AutoDimPreset::Sec15);
 
-    // Tap Port Settings -> OpenPortSettings
+    // Tap SETTINGS -> opens live in-companion Settings overlay (does NOT leave game).
+    CHECK(!renderer.quickDeck().isSettingsOpen());
     CHECK(renderer.onTap(620, 540, midX(deckLayout.portSettingsButton), midY(deckLayout.portSettingsButton), bridge));
-    CHECK(bridge.popCommand(cmd));
-    CHECK(cmd.type == eclipse_ds::CommandType::OpenPortSettings);
+    CHECK(renderer.quickDeck().isSettingsOpen());
+    CHECK(!bridge.popCommand(cmd));
+
+    // Inside Settings overlay, toggling Map Rotation updates renderer.mapCamera().orientation immediately!
+    const auto settingsLay = renderer.quickDeck().computeSettingsLayout(card, compLayout.uiScale);
+    CHECK(renderer.mapCamera().orientation == eclipse_ds::MapOrientation::NorthUp);
+    CHECK(renderer.onTap(620, 540, midX(settingsLay.mapRotationButton), midY(settingsLay.mapRotationButton), bridge));
+    CHECK(renderer.mapCamera().orientation == eclipse_ds::MapOrientation::HeadingUp);
+
+    // Close Settings overlay cleanly.
+    CHECK(renderer.onTap(620, 540, midX(settingsLay.closeButton), midY(settingsLay.closeButton), bridge));
+    CHECK(!renderer.quickDeck().isSettingsOpen());
 
     // Layout invariants across AYN Thor (620x540, 1240x1080), 16:9 (960x540), 1:1 (540x540).
     const std::pair<int, int> sizes[] = {{620, 540}, {1240, 1080}, {960, 540}, {540, 540}};
@@ -620,14 +732,13 @@ void testUtilityControlsRendererWiringAndLayoutInvariants() {
         const eclipse_ds::Rect cc{cl.content.x + cp, cl.content.y + cp * 0.5f,
                                   cl.content.w - 2.0f * cp, cl.content.h - cp};
         for (int expMode = 0; expMode <= 1; ++expMode) {
-            const auto ql = eclipse_ds::computeQuickDeckLayout(cc, cl.uiScale, false, expMode != 0);
+            const auto ql = eclipse_ds::computeQuickDeckLayout(cc, cl.uiScale, false, false, expMode != 0);
             const eclipse_ds::Rect topLevel[] = {
                 ql.hudModeButton, ql.autoDimButton, ql.portSettingsButton,
                 ql.resetAreaButton, ql.returnHubButton,
                 ql.characterButtons[0], ql.characterButtons[1],
                 ql.characterButtons[2], ql.characterButtons[3],
                 ql.slots[0].card, ql.slots[1].card, ql.slots[2].card,
-                ql.experimentalToggleButton,
             };
             for (size_t i = 0; i < sizeof(topLevel) / sizeof(topLevel[0]); ++i) {
                 CHECK(topLevel[i].w > 0.0f && topLevel[i].h > 0.0f);
@@ -637,8 +748,25 @@ void testUtilityControlsRendererWiringAndLayoutInvariants() {
                 }
             }
             if (expMode) {
+                CHECK(ql.experimentalWarningBanner.w > 0.0f);
                 CHECK(rectInside(ql.experimentalWarningBanner, cc));
-                CHECK(!rectsOverlap(ql.experimentalToggleButton, ql.experimentalWarningBanner));
+                CHECK(!rectsOverlap(ql.slots[0].card, ql.experimentalWarningBanner));
+            } else {
+                CHECK(ql.experimentalWarningBanner.w == 0.0f);
+            }
+        }
+
+        // Settings overlay layout invariants: every control fits inside cc with zero overlap.
+        const auto sl = eclipse_ds::computeSettingsOverlayLayout(cc, cl.uiScale);
+        const eclipse_ds::Rect settingsRects[] = {
+            sl.closeButton, sl.hudModeButton, sl.autoDimButton,
+            sl.mapRotationButton, sl.experimentalExactButton, sl.experimentalWarningBanner,
+        };
+        for (size_t i = 0; i < sizeof(settingsRects) / sizeof(settingsRects[0]); ++i) {
+            CHECK(settingsRects[i].w > 0.0f && settingsRects[i].h > 0.0f);
+            CHECK(rectInside(settingsRects[i], cc));
+            for (size_t j = i + 1; j < sizeof(settingsRects) / sizeof(settingsRects[0]); ++j) {
+                CHECK(!rectsOverlap(settingsRects[i], settingsRects[j]));
             }
         }
     }
@@ -649,7 +777,7 @@ void testUtilityControlsRendererWiringAndLayoutInvariants() {
 int main() {
     testResetAreaAndHubReturnConfirmation();
     testPortableSaveSlotsAndExtendedFlagsSerialization();
-    testExperimentalExactStatesGateAndGameRejection();
+    testExperimentalExactStatesInSettingsOverlayAndGameRejection();
     testCharacterSwitcherFilteringAndGameThreadValidation();
     testGameThreadActionsAndPortableStateRoundTrip();
     testUtilityControlsRendererWiringAndLayoutInvariants();

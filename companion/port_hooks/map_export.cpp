@@ -2,6 +2,7 @@
 // loaded stage collision geometry to the offline map baker and live world
 // coordinates of Shines, Blue Coins, and exit/transit portals into snapshots.
 #include "map_export.h"
+#include "game_state_helpers.h"
 #include "eclipse_ds/bridge_c.h"
 
 #include <Map/MapCollisionData.hpp>
@@ -88,16 +89,6 @@ static void buildDiscIdentity(char* outBuf, size_t cap) {
              code,
              (unsigned)id->gameVersion,
              (unsigned long long)(h & 0xFFFFFFFFULL));
-}
-
-static bool getShineCollectedLocal(const TFlagManager* flags, uint16_t shineId) {
-    if (!flags || shineId >= 240) {
-        return false;
-    }
-    if (shineId < 120) {
-        return flags->getFlag(0x10000u + shineId) != 0;
-    }
-    return flags->getFlag(0x60040u + (shineId - 120u)) != 0;
 }
 
 static bool getBlueCoinCollectedLocal(const TFlagManager* flags, uint8_t stageId, uint16_t coinId) {
@@ -308,7 +299,8 @@ static void rebuildStageMapIfChanged(TApplication* app, const struct EclipseDsSn
     eclipse_ds_build_stage_key(stageId, sceneHint, colHash, stageKey, (uint32_t)sizeof(stageKey));
 
     if (validCount > 0 && !eclipse_ds_has_stage_map(discHash, stageKey)) {
-        const int src = eclipse_ds_submit_stage_collision(discHash, stageKey, rawTris, validCount, 512u);
+        const int src = eclipse_ds_submit_stage_collision_ex(
+            discHash, stageKey, episodeId, rawTris, validCount, 512u);
         if (src != ECLIPSE_DS_MAP_SOURCE_FAILED) {
             const char* srcLabel = (src == ECLIPSE_DS_MAP_SOURCE_CUSTOM) ? "custom"
                                  : (src == ECLIPSE_DS_MAP_SOURCE_CACHE)  ? "cache"
@@ -383,7 +375,7 @@ static void exportStagePins(struct EclipseDsSnapshotRaw* raw) {
             }
             const uint16_t eventId = (uint16_t)mob->getEventId();
             if (isShine) {
-                const bool got = getShineCollectedLocal(flags, eventId);
+                const bool got = eclipse_ds_get_shine_collected(flags, eventId);
                 appendPin(raw, pos.x, pos.y, pos.z, eventId, 0u /* Shine */, got);
             } else {
                 const bool got = getBlueCoinCollectedLocal(flags, raw->stageId, eventId);

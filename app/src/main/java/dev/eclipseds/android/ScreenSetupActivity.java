@@ -56,6 +56,8 @@ public final class ScreenSetupActivity extends Activity implements DisplayManage
     private TextView statusBanner;
     private TextView localIdentifyBanner;
     private Switch cleanTopSwitch;
+    private Switch exactStatesSwitch;
+    private boolean experimentalExactStates;
 
     /** Queries all displays plus DISPLAY_CATEGORY_PRESENTATION flags. */
     static List<DisplayResolver.DisplayInfo> queryDisplays(DisplayManager dm) {
@@ -116,7 +118,7 @@ public final class ScreenSetupActivity extends Activity implements DisplayManage
         super.onCreate(savedInstanceState);
         ui = new Ui(this);
         displayManager = getSystemService(DisplayManager.class);
-        storage = new AppStorage(getFilesDir());
+        storage = new AppStorage(getFilesDir(), getExternalFilesDir("custom_maps"));
         storage.ensureDirectories();
         configFile = new File(getFilesDir(), ScreenSetupStore.FILE_NAME);
         config = ScreenSetupStore.load(configFile);
@@ -126,6 +128,8 @@ public final class ScreenSetupActivity extends Activity implements DisplayManage
                 config.mode, config.explicitGameDisplayId, config.explicitCompanionDisplayId,
                 liveHudClean.booleanValue());
         }
+        Boolean liveExact = ScreenSetupStore.readCompanionExperimentalExactStates(storage.companionConfigFile());
+        experimentalExactStates = Boolean.TRUE.equals(liveExact);
 
         FrameLayout outer = new FrameLayout(this);
         outer.setBackgroundColor(Ui.PAGE);
@@ -204,6 +208,45 @@ public final class ScreenSetupActivity extends Activity implements DisplayManage
                 cleanTopSwitch.isChecked()));
         });
         routingCard.addView(cleanRow, Ui.fill());
+
+        // 2b. Experimental Companion Save-State Opt-In Card (hidden from Quick Deck unless enabled here or in-game Settings)
+        LinearLayout expCard = card(body, "Experimental companion options");
+        exactStatesSwitch = ui.toggle();
+        exactStatesSwitch.setChecked(experimentalExactStates);
+        LinearLayout exactRow = new LinearLayout(this);
+        exactRow.setGravity(Gravity.CENTER_VERTICAL);
+        exactRow.setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10));
+        exactRow.setBackground(ui.row());
+        exactRow.setFocusable(true);
+        exactRow.setClickable(true);
+        LinearLayout exactWords = new LinearLayout(this);
+        exactWords.setOrientation(LinearLayout.VERTICAL);
+        exactWords.addView(ui.text("Experimental Exact Save States (Full RAM)", 14, Ui.BODY, 650));
+        TextView exactDetail = ui.text(
+            "Warning: Full-RAM exact save states are experimental on Super Mario Eclipse and may cause audio glitches or mod-heap crashes. Portable save states remain recommended. Disabled and hidden on Quick Deck by default.",
+            12, 0xff9a3412, 500);
+        exactDetail.setLineSpacing(0, 1.2f);
+        exactWords.addView(exactDetail, ui.margins(Ui.fill(), 0, 4, 0, 0));
+        exactRow.addView(exactWords, Ui.share(1));
+        exactRow.addView(exactStatesSwitch, ui.margins(Ui.wrap(), 16, 0, 0, 0));
+        exactRow.setOnClickListener(v -> {
+            exactStatesSwitch.toggle();
+            experimentalExactStates = exactStatesSwitch.isChecked();
+            try {
+                ScreenSetupStore.writeCompanionExperimentalExactStates(
+                    storage.companionConfigFile(), experimentalExactStates);
+                statusBanner.setText(experimentalExactStates
+                    ? "Experimental Exact Save States enabled (use with caution)"
+                    : "Experimental Exact Save States disabled (Portable states only)");
+                statusBanner.setTextColor(experimentalExactStates ? 0xff9a3412 : Ui.TEAL_DARK);
+                statusBanner.setVisibility(View.VISIBLE);
+            } catch (IOException e) {
+                statusBanner.setText("Could not save companion preference: " + e.getMessage());
+                statusBanner.setTextColor(0xffb42318);
+                statusBanner.setVisibility(View.VISIBLE);
+            }
+        });
+        expCard.addView(exactRow, Ui.fill());
 
         // 3. Connected displays card
         LinearLayout displaysCard = card(body, "Connected displays");

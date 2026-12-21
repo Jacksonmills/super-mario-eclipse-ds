@@ -92,6 +92,7 @@ private:
     ContextRoute lastRoute_{};
     bool hasRenderTimestamp_ = false;
     bool hasSyncedSnapshot_ = false;
+    bool hasSyncedPersistedSettings_ = false;
     std::chrono::steady_clock::time_point lastRenderTime_{};
     TrackerTabController trackerTab_{};
     QuickDeckController quickDeck_{};

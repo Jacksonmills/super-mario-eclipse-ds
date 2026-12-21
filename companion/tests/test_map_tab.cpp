@@ -579,6 +579,77 @@ void testCAbiStageCollisionSubmissionAndStoreSync() {
     eclipse_ds_set_map_directories("", "");
 }
 
+void testHumanReadableCustomMapPackFilenames() {
+    TempDir tmp;
+    CHECK(!tmp.path.empty());
+    const std::string customDir = (tmp.path / "custom_maps").string();
+    const std::string cacheDir = (tmp.path / "baked_maps").string();
+    fs::create_directories(customDir);
+
+    const std::string discHash = "GMSE04_testdisc";
+    const std::string stageKey = eclipse_ds::buildStageKey(1, "Delfino Plaza", 0x11223344AABBCCDDULL);
+    std::vector<eclipse_ds::MapTriangle> tris;
+    addHorizontalQuad(tris, -500.0f, -500.0f, 500.0f, 500.0f, 80.0f, 0x0000, false);
+
+    auto makeSolidPng = [](uint8_t r, uint8_t g, uint8_t b) {
+        eclipse_ds::RgbaImage img;
+        img.width = 16;
+        img.height = 16;
+        img.rgba.resize(16u * 16u * 4u);
+        for (size_t i = 0; i < 16u * 16u; ++i) {
+            img.rgba[i * 4 + 0] = r;
+            img.rgba[i * 4 + 1] = g;
+            img.rgba[i * 4 + 2] = b;
+            img.rgba[i * 4 + 3] = 0xFF;
+        }
+        return img;
+    };
+
+    // 1. Clean <stageId>.png (e.g. s01.png) overrides baked/cached maps without any collision hash!
+    CHECK(eclipse_ds::writePngRgba((fs::path(customDir) / "s01.png").string(), makeSolidPng(10, 20, 30)));
+    eclipse_ds::BakedStageMap mStageId{};
+    CHECK(eclipse_ds::loadOrBakeStageMap(customDir, cacheDir, discHash, stageKey,
+                                         tris.data(), tris.size(), 64, mStageId, 2));
+    CHECK(mStageId.fromCustomOverride);
+    CHECK(mStageId.image.rgba[0] == 10 && mStageId.image.rgba[1] == 20 && mStageId.image.rgba[2] == 30);
+
+    // 2. Episode-specific s01_e2.png takes precedence over s01.png when episodeId == 2.
+    CHECK(eclipse_ds::writePngRgba((fs::path(customDir) / "s01_e2.png").string(), makeSolidPng(40, 50, 60)));
+    eclipse_ds::BakedStageMap mStageEp{};
+    CHECK(eclipse_ds::loadOrBakeStageMap(customDir, cacheDir, discHash, stageKey,
+                                         tris.data(), tris.size(), 64, mStageEp, 2));
+    CHECK(mStageEp.fromCustomOverride);
+    CHECK(mStageEp.image.rgba[0] == 40 && mStageEp.image.rgba[1] == 50 && mStageEp.image.rgba[2] == 60);
+
+    // 3. Human-readable <stageSlug>.png (s01_delfino_plaza.png) takes precedence over s01_e2.png / s01.png!
+    CHECK(eclipse_ds::writePngRgba((fs::path(customDir) / "s01_delfino_plaza.png").string(), makeSolidPng(70, 80, 90)));
+    eclipse_ds::BakedStageMap mSlug{};
+    CHECK(eclipse_ds::loadOrBakeStageMap(customDir, cacheDir, discHash, stageKey,
+                                         tris.data(), tris.size(), 64, mSlug, 2));
+    CHECK(mSlug.fromCustomOverride);
+    CHECK(mSlug.image.rgba[0] == 70 && mSlug.image.rgba[1] == 80 && mSlug.image.rgba[2] == 90);
+
+    // 4. Episode-qualified <stageSlug>_e<ep>.png (s01_delfino_plaza_e2.png) wins highest priority!
+    CHECK(eclipse_ds::writePngRgba((fs::path(customDir) / "s01_delfino_plaza_e2.png").string(), makeSolidPng(110, 120, 130)));
+    eclipse_ds::BakedStageMap mSlugEp{};
+    CHECK(eclipse_ds::loadOrBakeStageMap(customDir, cacheDir, discHash, stageKey,
+                                         tris.data(), tris.size(), 64, mSlugEp, 2));
+    CHECK(mSlugEp.fromCustomOverride);
+    CHECK(mSlugEp.image.rgba[0] == 110 && mSlugEp.image.rgba[1] == 120 && mSlugEp.image.rgba[2] == 130);
+
+    // 5. Collision-hash-qualified <stageKey>.png remains supported as fallback when no clean name exists.
+    fs::remove(fs::path(customDir) / "s01_delfino_plaza_e2.png");
+    fs::remove(fs::path(customDir) / "s01_delfino_plaza.png");
+    fs::remove(fs::path(customDir) / "s01_e2.png");
+    fs::remove(fs::path(customDir) / "s01.png");
+    CHECK(eclipse_ds::writePngRgba((fs::path(customDir) / (stageKey + ".png")).string(), makeSolidPng(200, 210, 220)));
+    eclipse_ds::BakedStageMap mHashFallback{};
+    CHECK(eclipse_ds::loadOrBakeStageMap(customDir, cacheDir, discHash, stageKey,
+                                         tris.data(), tris.size(), 64, mHashFallback, 2));
+    CHECK(mHashFallback.fromCustomOverride);
+    CHECK(mHashFallback.image.rgba[0] == 200 && mHashFallback.image.rgba[1] == 210 && mHashFallback.image.rgba[2] == 220);
+}
+
 }  // namespace
 
 int main() {
@@ -590,6 +661,7 @@ int main() {
     testNonSpoilerDefaultAndIndependentSpoilerToggles();
     testGestureTrackerTapDragPinchAndWheel();
     testCAbiStageCollisionSubmissionAndStoreSync();
+    testHumanReadableCustomMapPackFilenames();
 
     if (g_failures > 0) {
         std::fprintf(stderr, "FAIL: %d map tab assertion(s) failed\n", g_failures);

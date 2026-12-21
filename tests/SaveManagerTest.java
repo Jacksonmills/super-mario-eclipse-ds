@@ -284,6 +284,20 @@ public final class SaveManagerTest {
                 "card-a saves persist across in-place APK update");
             expect(v2.customMapsDir().isDirectory(),
                 "custom_maps directory is provisioned persistently under filesDir");
+
+            // External user-accessible custom_maps directory (Android getExternalFilesDir("custom_maps"))
+            // is preferred when available, falling back to filesDir/game/custom_maps when null.
+            File extCustomMaps = new File(root, "external_files/custom_maps");
+            AppStorage withExternal = new AppStorage(root, extCustomMaps);
+            withExternal.ensureDirectories();
+            expect(withExternal.customMapsDir().equals(extCustomMaps),
+                "AppStorage exposes external custom_maps directory when provided");
+            expect(withExternal.customMapsDir().isDirectory(),
+                "AppStorage provisions external custom_maps directory cleanly");
+
+            AppStorage nullExternal = new AppStorage(root, null);
+            expect(nullExternal.customMapsDir().equals(new File(new File(root, "game"), "custom_maps")),
+                "AppStorage falls back to internal game/custom_maps when external storage is unavailable");
         } finally {
             erase(root);
         }

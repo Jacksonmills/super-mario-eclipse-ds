@@ -146,6 +146,7 @@ extern "C" int eclipse_ds_exec_command_with_callbacks(uint8_t cmdType,
 
 #ifdef TARGET_PC
 
+#include "game_state_helpers.h"
 #include "port_savestate.h"
 #include <Player/Mario.hpp>
 #include <System/Application.hpp>
@@ -194,41 +195,6 @@ static uint16_t sPendingFrames = 0;
 static bool sNeedSlotRefresh = true;
 static bool sWasWriting = false;
 
-static bool getLiveShineCollected(const TFlagManager* flags, uint16_t shineId) {
-    if (!flags || shineId >= 240) {
-        return false;
-    }
-    if (shineId < 120) {
-        return flags->getFlag(0x10000u + shineId) != 0;
-    }
-    return flags->getFlag(0x60040u + (shineId - 120u)) != 0;
-}
-
-static uint8_t computeLiveUnlockedCharMask() {
-    uint8_t mask = 1u;  // Mario always unlocked
-    TFlagManager* flags = TFlagManager::getInstance();
-    if (!flags) {
-        return mask;
-    }
-    if (flags->getBool(0x10077u)) {
-        mask |= (1u << 1);  // Luigi
-    }
-    if (flags->getBool(0x10018u) && flags->getBool(0x10041u) &&
-        flags->getBool(0x10036u) && getLiveShineCollected(flags, 135)) {
-        mask |= (1u << 2);  // Il Piantissimo
-    }
-    uint16_t totalShines = 0;
-    for (uint16_t id = 0; id < 240; ++id) {
-        if (getLiveShineCollected(flags, id)) {
-            ++totalShines;
-        }
-    }
-    if (totalShines >= 240) {
-        mask |= (1u << 3);  // Shadow Mario
-    }
-    return mask;
-}
-
 static void refreshQuickDeckSlotsFromDisk() {
     if (!port_savestate_quick_slot_info) {
         return;
@@ -240,27 +206,32 @@ static void refreshQuickDeckSlotsFromDisk() {
         uint8_t* thumbRgba = 0;
         uint32_t thumbW = 0;
         uint32_t thumbH = 0;
+        EclipseDsSlotInfoRaw rawSlot;
+        memset(&rawSlot, 0, sizeof(rawSlot));
+        rawSlot.slotIndex = slot;
         if (port_savestate_quick_slot_info(slot, &info, &activeChar, &thumbRgba, &thumbW, &thumbH)) {
-            eclipse_ds_submit_slot_info_raw(
-                slot,
-                1,
-                info.area >= 0 ? (uint8_t)info.area : 0u,
-                0u,
-                activeChar,
-                (uint16_t)(info.shines > 0 ? info.shines : 0),
-                (uint16_t)(info.blueCoins > 0 ? info.blueCoins : 0),
-                info.created,
-                info.exact,
-                info.stageName,
-                info.when,
-                thumbW,
-                thumbH,
-                thumbRgba);
+            rawSlot.occupied = 1;
+            rawSlot.stageId = info.area >= 0 ? (uint8_t)info.area : 0u;
+            rawSlot.episodeId = 0u;
+            rawSlot.activeCharacter = activeChar;
+            rawSlot.shines = (uint16_t)(info.shines > 0 ? info.shines : 0);
+            rawSlot.blueCoins = (uint16_t)(info.blueCoins > 0 ? info.blueCoins : 0);
+            rawSlot.createdEpoch = info.created;
+            rawSlot.hasExact = info.exact;
+            rawSlot.stageName = info.stageName;
+            rawSlot.timestampText = info.when;
+            rawSlot.thumbW = thumbW;
+            rawSlot.thumbH = thumbH;
+            rawSlot.thumbRgba = thumbRgba;
+            eclipse_ds_submit_slot_info_raw(&rawSlot);
             if (thumbRgba) {
                 free(thumbRgba);
             }
         } else {
-            eclipse_ds_submit_slot_info_raw(slot, 0, 0, 0, 0, 0, 0, 0, 0, "", "", 0, 0, 0);
+            rawSlot.occupied = 0;
+            rawSlot.stageName = "";
+            rawSlot.timestampText = "";
+            eclipse_ds_submit_slot_info_raw(&rawSlot);
         }
     }
 }
@@ -368,15 +339,9 @@ static int realLoadPortableSlot(void* ud,
         port_savestate_notify("Portable slot is empty or invalid");
         return 0;
     }
-    // Apply Eclipse extended flags + character BEFORE triggering warp so stage loads with saved state.
-    if (outLen && *outLen > 0) {
-        uint8_t savedChar = 0;
-        uint8_t extFlags[ECLIPSE_DS_EXTENDED_FLAGS_BYTES];
-        if (eclipse_ds_deserialize_eclipse_extras_raw(outExtras, *outLen, &savedChar, extFlags)) {
-            realWriteExtendedFlags90(ud, extFlags);
-            realSetActiveCharacter(ud, savedChar);
-        }
-    }
+    // Extended Eclipse flags + active character are deserialized and applied once by
+    // eclipse_ds_exec_command_with_callbacks() right after this callback returns,
+    // before the scheduled stage warp executes at the end of TMarDirector::direct().
     eclipse_ds_begin_portable_warp(ctx->app, &state, ctx->paused ? 1 : 0);
     return 1;
 }
@@ -472,7 +437,7 @@ int eclipse_ds_exec_game_command(TApplication* app, uint8_t cmdType, int32_t arg
         live.episodeId = app->mCurrArea.getScenario();
     }
     live.activeCharacter = eclipse_ds_get_active_character ? eclipse_ds_get_active_character() : 0u;
-    live.unlockedCharMask = computeLiveUnlockedCharMask();
+    live.unlockedCharMask = eclipse_ds_compute_unlocked_char_mask(TFlagManager::getInstance(), 0);
     live.experimentalExactStates = eclipse_ds_is_experimental_exact_states_enabled();
 
     RealGameCtx ctx;

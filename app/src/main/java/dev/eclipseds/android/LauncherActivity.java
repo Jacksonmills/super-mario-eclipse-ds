@@ -41,7 +41,7 @@ import java.util.regex.Pattern;
 public class LauncherActivity extends Activity {
     private static final int DISC = 1, IMPORT_SAVE = 2, EXPORT_SAVE_ZIP = 3, EXPORT_LOG = 4, IMPORT_XDELTA = 5, EXPORT_SAVE_GCI = 6;
     private static final int GAMEPLAY = 0, CONTROLS = 1, GRAPHICS = 2, PERFORMANCE = 3, DATA = 4, ABOUT = 5;
-    private static final String DISCORD = "https://discord.gg/97sVPsbxsY", SOURCE = "https://github.com/chasem-dev/sms-android";
+    private static final String SOURCE = "https://github.com/Jacksonmills/super-mario-eclipse-ds";
     private static final Pattern PERCENT = Pattern.compile("(\\d+)%"), AMOUNT = Pattern.compile("([\\d.,]+) of ([\\d.,]+)");
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private Ui ui;
@@ -85,7 +85,7 @@ public class LauncherActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         root = getFilesDir();
-        storage = new AppStorage(root);
+        storage = new AppStorage(root, getExternalFilesDir("custom_maps"));
         storage.ensureDirectories();
         disc = storage.eclipseDisc();
         card = storage.cardDir();
@@ -190,12 +190,6 @@ public class LauncherActivity extends Activity {
         bar.addView(device);
         // In place of the device's name while a newer version is out.
         bar.addView(update = updateButton());
-        // Join the Discord server, as the desktop launcher's Discord link.
-        ImageView discord = ui.iconButton(R.drawable.ic_discord, Color.WHITE,
-            Ui.states(ui.round(0xff5865f2, 10), ui.round(0xff4752c4, 10), ui.round(0xff5865f2, 10, Color.WHITE, 2.5f)), 7);
-        discord.setContentDescription("Join our Discord server");
-        discord.setOnClickListener(v -> open(DISCORD));
-        bar.addView(discord, ui.margins(new LinearLayout.LayoutParams(ui.dp(34), ui.dp(34)), 14, 0, 0, 0));
         return bar;
     }
     private LinearLayout hero() {
@@ -671,11 +665,10 @@ public class LauncherActivity extends Activity {
         LinearLayout about = section(page, null);
         row(about, "Super Mario Eclipse DS", BuildInfo.summary(), null);
         if (BuildConfig.ECLIPSE)
-            row(about, "Super Mario Eclipse", EclipseDisc.NAME + " by the Eclipse Team, from GameBanana, patched into your own disc.", null);
-        row(about, "Super Mario Sunshine PC port", "The game runs natively, built from the Super Mario Sunshine decompilation. No game data is included: it plays your own disc image.", null);
+            row(about, "Super Mario Eclipse", EclipseDisc.NAME + " by the Eclipse Team, patched into your own disc.", null);
+        row(about, "Upstream credits", "Built on chasem-dev's native Super Mario Sunshine PC & Android decompilation port. No game data is included: it plays your own disc image.", null);
         LinearLayout links = section(page, null);
-        actionRow(links, "Discord", "Talk with other players, and report problems.", "Open", () -> open(DISCORD));
-        actionRow(links, "Source code", "The launcher and its release notes.", "Open", () -> open(SOURCE));
+        actionRow(links, "Source code", "Super Mario Eclipse DS repository and release notes.", "Open", () -> open(SOURCE));
         return page;
     }
     private void open(String url) {

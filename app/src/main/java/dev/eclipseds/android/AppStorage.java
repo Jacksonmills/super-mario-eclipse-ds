@@ -9,9 +9,20 @@ import java.io.File;
  */
 final class AppStorage {
     private final File root;
+    private final File externalCustomMapsDir;
 
     AppStorage(File root) {
+        this(root, null);
+    }
+
+    /**
+     * @param root Android Context.getFilesDir() for private persistent discs, saves, settings, and map cache.
+     * @param externalCustomMapsDir Android Context.getExternalFilesDir("custom_maps") for user-accessible
+     *                              custom map packs over USB/file managers (falls back to filesDir/game/custom_maps if null).
+     */
+    AppStorage(File root, File externalCustomMapsDir) {
         this.root = root;
+        this.externalCustomMapsDir = externalCustomMapsDir;
     }
 
     File rootDir() { return root; }
@@ -23,7 +34,9 @@ final class AppStorage {
     File gameDir() { return new File(root, "game"); }
     File gameCacheDir() { return new File(gameDir(), "cache"); }
     File bakedMapsDir() { return new File(gameCacheDir(), "baked_maps"); }
-    File customMapsDir() { return new File(gameDir(), "custom_maps"); }
+    File customMapsDir() {
+        return externalCustomMapsDir != null ? externalCustomMapsDir : new File(gameDir(), "custom_maps");
+    }
     File settingsFile() { return new File(gameDir(), "settings.txt"); }
     File companionConfigFile() { return new File(gameDir(), "eclipse_ds.cfg"); }
     File gameLogFile() { return new File(gameDir(), "game.log"); }

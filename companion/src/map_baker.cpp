@@ -1062,6 +1062,70 @@ bool readStageBoundsMeta(const std::string& path, StageMapBounds& outBounds) {
     return true;
 }
 
+std::vector<std::string> buildCustomMapCandidateStems(const std::string& stageKey,
+                                                      uint8_t episodeId) {
+    std::vector<std::string> stems;
+    auto addUnique = [&](const std::string& s) {
+        if (s.empty()) return;
+        for (const auto& existing : stems) {
+            if (existing == s) return;
+        }
+        stems.push_back(s);
+    };
+
+    // Parse stageKey produced by buildStageKey():
+    //   "s<NN>_<cleanScene>_<8-hex-hash>"  or  "s<NN>_<16-hex-hash>"
+    std::string stageIdPrefix;  // e.g. "s01"
+    std::string stageSlug;      // e.g. "s01_delfino_plaza"
+    std::string sceneOnly;      // e.g. "delfino_plaza"
+
+    if (stageKey.size() >= 3 && (stageKey[0] == 's' || stageKey[0] == 'S')) {
+        size_t pos = 1;
+        while (pos < stageKey.size() && std::isdigit(static_cast<unsigned char>(stageKey[pos]))) {
+            ++pos;
+        }
+        if (pos > 1 && (pos == stageKey.size() || stageKey[pos] == '_')) {
+            stageIdPrefix = stageKey.substr(0, pos);
+            if (pos < stageKey.size() && stageKey[pos] == '_') {
+                const size_t lastUnderscore = stageKey.rfind('_');
+                if (lastUnderscore != std::string::npos && lastUnderscore > pos) {
+                    const std::string tail = stageKey.substr(lastUnderscore + 1);
+                    bool tailIsHex = (tail.size() == 8 || tail.size() == 16);
+                    for (char ch : tail) {
+                        if (!std::isxdigit(static_cast<unsigned char>(ch))) {
+                            tailIsHex = false;
+                            break;
+                        }
+                    }
+                    if (tailIsHex) {
+                        stageSlug = stageKey.substr(0, lastUnderscore);
+                        sceneOnly = stageKey.substr(pos + 1, lastUnderscore - (pos + 1));
+                    }
+                }
+            }
+        }
+    }
+
+    const bool hasEp = (episodeId != 0xFFu);
+    const std::string epSuffix = hasEp ? ("_e" + std::to_string(static_cast<unsigned>(episodeId))) : std::string();
+
+    // Clean human-readable names FIRST (most specific -> general), then collision-hash fallback.
+    if (!stageSlug.empty()) {
+        if (hasEp) addUnique(stageSlug + epSuffix);
+        addUnique(stageSlug);
+    }
+    if (!stageIdPrefix.empty()) {
+        if (hasEp) addUnique(stageIdPrefix + epSuffix);
+        addUnique(stageIdPrefix);
+    }
+    if (!sceneOnly.empty()) {
+        if (hasEp) addUnique(sceneOnly + epSuffix);
+        addUnique(sceneOnly);
+    }
+    addUnique(stageKey);
+    return stems;
+}
+
 bool loadOrBakeStageMap(const std::string& customMapsDir,
                         const std::string& cacheRootDir,
                         const std::string& discHash,
@@ -1069,7 +1133,8 @@ bool loadOrBakeStageMap(const std::string& customMapsDir,
                         const MapTriangle* tris,
                         size_t count,
                         uint32_t resolution,
-                        BakedStageMap& outMap) {
+                        BakedStageMap& outMap,
+                        uint8_t episodeId) {
     if (stageKey.empty()) {
         return false;
     }
@@ -1079,34 +1144,44 @@ bool loadOrBakeStageMap(const std::string& customMapsDir,
     const fs::path cachedPng = cacheDir.empty() ? fs::path() : (cacheDir / (stageKey + ".png"));
     const fs::path cachedMeta = cacheDir.empty() ? fs::path() : (cacheDir / (stageKey + ".meta"));
 
-    // 1. Check user-supplied illustrated / HD custom map pack first.
+    // 1. Check user-supplied illustrated / HD custom map pack first using human-readable filenames,
+    //    falling back to the collision-hash-qualified <stageKey>.png.
     if (!customMapsDir.empty()) {
-        const fs::path customPng = fs::path(customMapsDir) / (stageKey + ".png");
-        const fs::path customMeta = fs::path(customMapsDir) / (stageKey + ".meta");
-        RgbaImage customImg;
-        if (fs::exists(customPng) && readPngRgba(customPng.string(), customImg)) {
-            StageMapBounds bounds{};
-            bool haveBounds = false;
-            if (fs::exists(customMeta)) {
-                haveBounds = readStageBoundsMeta(customMeta.string(), bounds);
+        const std::vector<std::string> stems = buildCustomMapCandidateStems(stageKey, episodeId);
+        for (const std::string& stem : stems) {
+            const fs::path customPng = fs::path(customMapsDir) / (stem + ".png");
+            const fs::path customMeta = fs::path(customMapsDir) / (stem + ".meta");
+            RgbaImage customImg;
+            if (fs::exists(customPng) && readPngRgba(customPng.string(), customImg)) {
+                StageMapBounds bounds{};
+                bool haveBounds = false;
+                if (fs::exists(customMeta)) {
+                    haveBounds = readStageBoundsMeta(customMeta.string(), bounds);
+                }
+                if (!haveBounds && stem != stageKey) {
+                    const fs::path keyMeta = fs::path(customMapsDir) / (stageKey + ".meta");
+                    if (fs::exists(keyMeta)) {
+                        haveBounds = readStageBoundsMeta(keyMeta.string(), bounds);
+                    }
+                }
+                if (!haveBounds && !cachedMeta.empty() && fs::exists(cachedMeta)) {
+                    haveBounds = readStageBoundsMeta(cachedMeta.string(), bounds);
+                }
+                if (!haveBounds && tris && count > 0) {
+                    bounds = computeStageBounds(tris, count);
+                    haveBounds = bounds.valid();
+                }
+                if (!haveBounds) {
+                    bounds = StageMapBounds{};
+                }
+                outMap.stageKey = stageKey;
+                outMap.discHash = safeDisc;
+                outMap.bounds = bounds;
+                outMap.image = std::move(customImg);
+                outMap.fromCustomOverride = true;
+                outMap.fromCache = false;
+                return outMap.valid();
             }
-            if (!haveBounds && !cachedMeta.empty() && fs::exists(cachedMeta)) {
-                haveBounds = readStageBoundsMeta(cachedMeta.string(), bounds);
-            }
-            if (!haveBounds && tris && count > 0) {
-                bounds = computeStageBounds(tris, count);
-                haveBounds = bounds.valid();
-            }
-            if (!haveBounds) {
-                bounds = StageMapBounds{};
-            }
-            outMap.stageKey = stageKey;
-            outMap.discHash = safeDisc;
-            outMap.bounds = bounds;
-            outMap.image = std::move(customImg);
-            outMap.fromCustomOverride = true;
-            outMap.fromCache = false;
-            return outMap.valid();
         }
     }
 

@@ -1,4 +1,5 @@
 #include "eclipse_ds/quick_deck.h"
+#include "eclipse_ds/character_meta.h"
 
 #include <algorithm>
 #include <cstring>
@@ -43,6 +44,10 @@ bool isHubStage(uint8_t stageId) {
 
 bool needsHubReturnConfirmation(const CompanionSnapshot& snap) {
     return snap.phase == GamePhase::InStage && !isHubStage(snap.stageId);
+}
+
+bool needsCharacterSwapConfirmation(const CompanionSnapshot& snap) {
+    return snap.phase == GamePhase::InStage;
 }
 
 bool stageSupportsEpisodeSelect(uint8_t stageId) {
@@ -243,9 +248,34 @@ QuickDeckSlotStore& globalQuickDeckSlots() {
     return store;
 }
 
+namespace {
+
+void layoutInlineConfirmBanner(const Rect& rowRect,
+                               float pad,
+                               float gap,
+                               Rect& outBanner,
+                               Rect& outYesBtn,
+                               Rect& outCancelBtn) {
+    outBanner = rowRect;
+    const float btnGap = std::max(4.0f, gap * 0.8f);
+    const float btnW = std::clamp(rowRect.w * 0.22f, 44.0f, rowRect.w * 0.30f);
+    const float btnPadY = std::max(2.0f, rowRect.h * 0.14f);
+    const float btnH = std::max(4.0f, rowRect.h - 2.0f * btnPadY);
+    const float cancelX = rowRect.x + rowRect.w - pad * 0.6f - btnW;
+    const float yesX = cancelX - btnGap - btnW;
+    outYesBtn = Rect{yesX, rowRect.y + btnPadY, btnW, btnH};
+    outCancelBtn = Rect{cancelX, rowRect.y + btnPadY, btnW, btnH};
+}
+
+constexpr float kStatusToastDurationSec = 2.6f;
+constexpr float kStatusToastFadeSec = 0.45f;
+
+}  // namespace
+
 QuickDeckLayout computeQuickDeckLayout(const Rect& contentCard,
                                        float uiScale,
                                        bool hubConfirmPending,
+                                       bool charSwapConfirmPending,
                                        bool experimentalExactStates) {
     QuickDeckLayout out{};
     out.card = contentCard;
@@ -257,24 +287,19 @@ QuickDeckLayout computeQuickDeckLayout(const Rect& contentCard,
     const float innerY = contentCard.y + pad;
     const float innerH = std::max(16.0f, contentCard.h - 2.0f * pad);
 
-    // 5 vertical bands with strict non-overlapping allocation summing to innerH:
-    // Band 0 (12%): Row 1 - Top HUD Mode | Auto-Dim | Port Settings
-    // Band 1 (14%): Row 2 - Reset Area | Return to Delfino Plaza (or inline Confirm/Cancel)
-    // Band 2 (14%): Row 3 - Unlocked Character Switcher (4 entries)
-    // Band 3 (49%): Row 4 - 3 Portable Save State slots with screenshot thumbnails
-    // Band 4 (11%): Row 5 - Experimental Exact Save States opt-in gate
-    const float totalGaps = 4.0f * gap;
+    // Clean 4-band Quick Deck (5th compact warning strip ONLY when opted in via Settings).
+    const float totalGaps = experimentalExactStates ? (4.0f * gap) : (3.0f * gap);
     const float usableH = std::max(10.0f, innerH - totalGaps);
 
-    const float row1H = usableH * 0.125f;
-    const float row2H = usableH * 0.145f;
-    const float row3H = usableH * 0.140f;
-    const float row5H = usableH * 0.115f;
-    const float row4H = std::max(12.0f, usableH - row1H - row2H - row3H - row5H);
+    const float row1H = usableH * (experimentalExactStates ? 0.125f : 0.135f);
+    const float row2H = usableH * (experimentalExactStates ? 0.145f : 0.155f);
+    const float row3H = usableH * (experimentalExactStates ? 0.140f : 0.150f);
+    const float warnH = experimentalExactStates ? (usableH * 0.095f) : 0.0f;
+    const float row4H = std::max(12.0f, usableH - row1H - row2H - row3H - warnH);
 
     float y = innerY;
 
-    // --- Row 1: Top HUD Mode (48%) | Auto-Dim (26%) | Port Settings (26%) ---
+    // --- Row 1: Top HUD Mode (48%) | Auto-Dim (26%) | Settings (26%) ---
     {
         const float wAvail = std::max(6.0f, innerW - 2.0f * gap);
         const float hudW = wAvail * 0.48f;
@@ -293,26 +318,25 @@ QuickDeckLayout computeQuickDeckLayout(const Rect& contentCard,
         out.returnHubButton = Rect{innerX + halfW + gap, y, innerW - halfW - gap, row2H};
 
         if (hubConfirmPending) {
-            out.hubConfirmBanner = Rect{innerX, y, innerW, row2H};
-            const float btnGap = std::max(4.0f, gap * 0.8f);
-            const float btnW = std::clamp(innerW * 0.22f, 44.0f, innerW * 0.30f);
-            const float btnPadY = std::max(2.0f, row2H * 0.14f);
-            const float btnH = std::max(4.0f, row2H - 2.0f * btnPadY);
-            const float cancelX = innerX + innerW - pad * 0.6f - btnW;
-            const float yesX = cancelX - btnGap - btnW;
-            out.hubConfirmYesButton = Rect{yesX, y + btnPadY, btnW, btnH};
-            out.hubConfirmCancelButton = Rect{cancelX, y + btnPadY, btnW, btnH};
+            layoutInlineConfirmBanner(Rect{innerX, y, innerW, row2H}, pad, gap,
+                                      out.hubConfirmBanner, out.hubConfirmYesButton,
+                                      out.hubConfirmCancelButton);
         }
         y += row2H + gap;
     }
 
-    // --- Row 3: Unlocked Character Switcher (4 equal columns) ---
+    // --- Row 3: Unlocked Character Switcher (with inline stage-reload Confirm / Cancel when pending) ---
     {
         out.characterSection = Rect{innerX, y, innerW, row3H};
         const float charW = std::max(4.0f, (innerW - 3.0f * gap) / 4.0f);
         for (int i = 0; i < kQuickDeckCharacterCount; ++i) {
             out.characterButtons[static_cast<size_t>(i)] =
                 Rect{innerX + i * (charW + gap), y, charW, row3H};
+        }
+        if (charSwapConfirmPending) {
+            layoutInlineConfirmBanner(out.characterSection, pad, gap,
+                                      out.charSwapConfirmBanner, out.charSwapConfirmYesButton,
+                                      out.charSwapConfirmCancelButton);
         }
         y += row3H + gap;
     }
@@ -336,9 +360,9 @@ QuickDeckLayout computeQuickDeckLayout(const Rect& contentCard,
 
             const float btnRowH = experimentalExactStates
                                       ? std::clamp(ih * 0.17f, 16.0f, ih * 0.24f)
-                                      : std::clamp(ih * 0.22f, 18.0f, ih * 0.30f);
+                                      : std::clamp(ih * 0.21f, 18.0f, ih * 0.28f);
             const float exactRowH = experimentalExactStates ? btnRowH : 0.0f;
-            const float metaH = std::clamp(ih * 0.19f, 14.0f, ih * 0.26f);
+            const float metaH = std::clamp(ih * 0.18f, 14.0f, ih * 0.24f);
             const float bottomRowsH = btnRowH + sGap + metaH + (experimentalExactStates ? (exactRowH + sGap) : 0.0f);
             const float thumbH = std::max(8.0f, ih - bottomRowsH - sGap);
 
@@ -362,77 +386,149 @@ QuickDeckLayout computeQuickDeckLayout(const Rect& contentCard,
         y += row4H + gap;
     }
 
-    // --- Row 5: Experimental Exact Save States Opt-In Gate ---
-    {
-        if (experimentalExactStates) {
-            const float toggleW = std::clamp(innerW * 0.34f, 96.0f, innerW * 0.42f);
-            out.experimentalToggleButton = Rect{innerX, y, toggleW, row5H};
-            out.experimentalWarningBanner = Rect{
-                innerX + toggleW + gap,
-                y,
-                std::max(8.0f, innerW - toggleW - gap),
-                row5H,
-            };
-        } else {
-            out.experimentalToggleButton = Rect{innerX, y, innerW, row5H};
-            out.experimentalWarningBanner = Rect{};
-        }
+    // --- Optional Row 5: Experimental Warning Strip (ONLY when opted in via Settings) ---
+    if (experimentalExactStates && warnH > 0.0f) {
+        out.experimentalWarningBanner = Rect{innerX, y, innerW, warnH};
     }
 
     return out;
 }
 
+SettingsOverlayLayout computeSettingsOverlayLayout(const Rect& contentCard, float uiScale) {
+    SettingsOverlayLayout out{};
+    out.card = contentCard;
+
+    const float pad = std::max(6.0f, 9.0f * uiScale);
+    const float gap = std::max(4.0f, 6.0f * uiScale);
+    const float innerX = contentCard.x + pad;
+    const float innerW = std::max(16.0f, contentCard.w - 2.0f * pad);
+    const float innerY = contentCard.y + pad;
+    const float innerH = std::max(16.0f, contentCard.h - 2.0f * pad);
+
+    const float usableH = std::max(12.0f, innerH - 5.0f * gap);
+    const float hdrH = usableH * 0.135f;
+    const float rowH = usableH * 0.155f;
+    const float warnH = std::max(14.0f, usableH - hdrH - 4.0f * rowH);
+
+    float y = innerY;
+    out.headerBar = Rect{innerX, y, innerW, hdrH};
+    const float closeW = std::clamp(innerW * 0.22f, 58.0f, innerW * 0.30f);
+    const float closePadY = std::max(2.0f, hdrH * 0.12f);
+    out.closeButton = Rect{
+        innerX + innerW - closeW - pad * 0.35f,
+        y + closePadY,
+        closeW,
+        std::max(4.0f, hdrH - 2.0f * closePadY),
+    };
+    y += hdrH + gap;
+
+    out.hudModeButton = Rect{innerX, y, innerW, rowH};
+    y += rowH + gap;
+
+    out.autoDimButton = Rect{innerX, y, innerW, rowH};
+    y += rowH + gap;
+
+    out.mapRotationButton = Rect{innerX, y, innerW, rowH};
+    y += rowH + gap;
+
+    out.experimentalExactButton = Rect{innerX, y, innerW, rowH};
+    y += rowH + gap;
+
+    out.experimentalWarningBanner = Rect{innerX, y, innerW, warnH};
+    return out;
+}
+
 std::array<QuickDeckCharacterEntry, kQuickDeckCharacterCount> buildQuickDeckCharacters(
     const CompanionSnapshot& snap) {
-    struct Spec {
-        CharacterId id;
-        const char* name;
-        const char* shortLabel;
-        uint8_t bit;
-    };
-    static constexpr Spec kSpecs[kQuickDeckCharacterCount] = {
-        {CharacterId::Mario, "Mario", "MARIO", kCharBitMario},
-        {CharacterId::Luigi, "Luigi", "LUIGI", kCharBitLuigi},
-        {CharacterId::Piantissimo, "Il Piantissimo", "PIANTI", kCharBitPiantissimo},
-        {CharacterId::ShadowMario, "Shadow Mario", "SHADOW", kCharBitShadowMario},
-    };
     std::array<QuickDeckCharacterEntry, kQuickDeckCharacterCount> entries{};
     for (int i = 0; i < kQuickDeckCharacterCount; ++i) {
-        const auto& sp = kSpecs[i];
+        const CharacterMeta& sp = kCharacterMetaTable[static_cast<size_t>(i)];
         auto& e = entries[static_cast<size_t>(i)];
         e.id = sp.id;
-        e.name = sp.name;
+        e.name = sp.fullName;
         e.shortLabel = sp.shortLabel;
-        e.unlocked = (snap.unlockedCharMask & sp.bit) != 0;
+        e.unlocked = (snap.unlockedCharMask & sp.unlockBit) != 0;
         e.active = (snap.activeCharacter == static_cast<uint8_t>(sp.id));
     }
     return entries;
 }
 
 QuickDeckLayout QuickDeckController::computeLayout(const Rect& contentCard, float uiScale) const {
-    return computeQuickDeckLayout(contentCard, uiScale, hubConfirmPending_, experimentalExactStates_);
+    return computeQuickDeckLayout(contentCard, uiScale, hubConfirmPending_,
+                                  charSwapConfirmPending_, experimentalExactStates_);
+}
+
+SettingsOverlayLayout QuickDeckController::computeSettingsLayout(const Rect& contentCard,
+                                                                 float uiScale) const {
+    return computeSettingsOverlayLayout(contentCard, uiScale);
 }
 
 void QuickDeckController::syncSnapshot(const CompanionSnapshot& snap) {
     if (hubConfirmPending_ && !needsHubReturnConfirmation(snap)) {
         hubConfirmPending_ = false;
     }
+    if (charSwapConfirmPending_ && !needsCharacterSwapConfirmation(snap)) {
+        charSwapConfirmPending_ = false;
+    }
+}
+
+void QuickDeckController::tick(float dtSeconds) {
+    if (dtSeconds <= 0.0f || statusToastTimer_ <= 0.0f) {
+        return;
+    }
+    statusToastTimer_ = std::max(0.0f, statusToastTimer_ - dtSeconds);
+}
+
+void QuickDeckController::openSettings() {
+    hubConfirmPending_ = false;
+    charSwapConfirmPending_ = false;
+    settingsOpen_ = true;
+}
+
+void QuickDeckController::closeSettings() {
+    settingsOpen_ = false;
 }
 
 void QuickDeckController::cancelHubConfirm() {
     hubConfirmPending_ = false;
 }
 
-void QuickDeckController::setExperimentalExactStates(bool enabled, CompanionBridge* bridge) {
+void QuickDeckController::cancelCharSwapConfirm() {
+    charSwapConfirmPending_ = false;
+}
+
+void QuickDeckController::cancelPendingModals() {
+    settingsOpen_ = false;
+    hubConfirmPending_ = false;
+    charSwapConfirmPending_ = false;
+}
+
+void QuickDeckController::setExperimentalExactStates(bool enabled,
+                                                     CompanionBridge* bridge,
+                                                     HudModeController* hudCfg) {
     experimentalExactStates_ = enabled;
     if (bridge) {
         bridge->setExperimentalExactStates(enabled);
     }
-    if (enabled) {
-        statusMessage_ = "EXPERIMENTAL EXACT STATES ENABLED";
-    } else {
-        statusMessage_ = "PORTABLE STATES ONLY";
+    if (hudCfg) {
+        hudCfg->setExperimentalExactStates(enabled, true);
     }
+    showStatusToast(enabled ? "EXPERIMENTAL EXACT STATES ENABLED" : "PORTABLE STATES ONLY");
+}
+
+float QuickDeckController::statusToastAlpha() const {
+    if (statusMessage_.empty() || statusToastTimer_ <= 0.0f) {
+        return 0.0f;
+    }
+    if (statusToastTimer_ >= kStatusToastFadeSec) {
+        return 1.0f;
+    }
+    return std::clamp(statusToastTimer_ / kStatusToastFadeSec, 0.0f, 1.0f);
+}
+
+void QuickDeckController::showStatusToast(std::string message) {
+    statusMessage_ = std::move(message);
+    statusToastTimer_ = kStatusToastDurationSec;
 }
 
 bool QuickDeckController::onTap(const Rect& contentCard,
@@ -442,10 +538,63 @@ bool QuickDeckController::onTap(const Rect& contentCard,
                                 const CompanionSnapshot& snap,
                                 CompanionBridge& bridge,
                                 OledPowerController& powerCtrl,
-                                const QuickDeckSlotStore& slots) {
+                                const QuickDeckSlotStore& slots,
+                                MapCameraState* mapCam,
+                                HudModeController* hudCfg) {
     if (!contentCard.contains(x, y)) {
         return false;
     }
+
+    // 0. If the in-companion Settings overlay is open, route taps exclusively inside Settings.
+    if (settingsOpen_) {
+        const SettingsOverlayLayout sl = computeSettingsLayout(contentCard, uiScale);
+        if (sl.closeButton.contains(x, y)) {
+            closeSettings();
+            showStatusToast("SETTINGS SAVED");
+            return true;
+        }
+        if (sl.hudModeButton.contains(x, y)) {
+            const TopHudMode nextMode = (bridge.requestedTopHudMode() == TopHudMode::CleanTop)
+                                            ? TopHudMode::ClassicTop
+                                            : TopHudMode::CleanTop;
+            bridge.pushCommand({CommandType::SetTopHudMode, static_cast<int32_t>(nextMode)});
+            if (hudCfg) {
+                hudCfg->setRequestedMode(nextMode, true);
+            }
+            showStatusToast((nextMode == TopHudMode::CleanTop) ? "TOP HUD: CLEAN TOP" : "TOP HUD: CLASSIC TOP");
+            return true;
+        }
+        if (sl.autoDimButton.contains(x, y)) {
+            const AutoDimPreset nextPreset = powerCtrl.cycleAutoDimPreset();
+            if (hudCfg) {
+                hudCfg->setAutoDimPreset(nextPreset, true);
+            }
+            showStatusToast(std::string("AUTO-DIM: ") + autoDimPresetLabel(nextPreset));
+            return true;
+        }
+        if (sl.mapRotationButton.contains(x, y)) {
+            const MapOrientation cur = mapCam ? mapCam->orientation
+                                              : (hudCfg ? hudCfg->mapDefaultOrientation() : MapOrientation::NorthUp);
+            const MapOrientation next = (cur == MapOrientation::NorthUp)
+                                            ? MapOrientation::HeadingUp
+                                            : MapOrientation::NorthUp;
+            if (mapCam) {
+                mapCam->orientation = next;
+            }
+            if (hudCfg) {
+                hudCfg->setMapDefaultOrientation(next, true);
+            }
+            showStatusToast(next == MapOrientation::NorthUp ? "MAP ROTATION: NORTH-UP" : "MAP ROTATION: HEADING-UP");
+            return true;
+        }
+        if (sl.experimentalExactButton.contains(x, y)) {
+            setExperimentalExactStates(!experimentalExactStates_, &bridge, hudCfg);
+            return true;
+        }
+        // Absorb taps inside the Settings panel so background Quick Deck buttons never misfire.
+        return true;
+    }
+
     const QuickDeckLayout layout = computeLayout(contentCard, uiScale);
 
     // 1. If Return-to-Hub confirmation is active, handle Confirm/Cancel first.
@@ -453,16 +602,14 @@ bool QuickDeckController::onTap(const Rect& contentCard,
         if (layout.hubConfirmYesButton.contains(x, y)) {
             hubConfirmPending_ = false;
             bridge.pushCommand({CommandType::ReturnToHub, 0});
-            statusMessage_ = "RETURNING TO DELFINO PLAZA";
+            showStatusToast("RETURNING TO DELFINO PLAZA");
             return true;
         }
         if (layout.hubConfirmCancelButton.contains(x, y)) {
             hubConfirmPending_ = false;
-            statusMessage_ = "RETURN CANCELLED";
+            showStatusToast("RETURN CANCELLED");
             return true;
         }
-        // Any tap outside the confirmation bar cancels the pending confirmation cleanly
-        // and still allows processing the tapped control.
         if (!layout.hubConfirmBanner.contains(x, y)) {
             hubConfirmPending_ = false;
         } else {
@@ -470,58 +617,87 @@ bool QuickDeckController::onTap(const Rect& contentCard,
         }
     }
 
-    // 2. Top Utility Row: Top HUD Mode | Auto-Dim | Port Settings
+    // 1b. If Character-Swap stage-reload confirmation is active, handle Confirm/Cancel first.
+    if (charSwapConfirmPending_) {
+        if (layout.charSwapConfirmYesButton.contains(x, y)) {
+            const CharacterId target = pendingSwapChar_;
+            charSwapConfirmPending_ = false;
+            bridge.pushCommand({CommandType::SwapCharacter, static_cast<int32_t>(target)});
+            showStatusToast(std::string("RELOADING STAGE AS ") + characterMeta(target).shortLabel);
+            return true;
+        }
+        if (layout.charSwapConfirmCancelButton.contains(x, y)) {
+            charSwapConfirmPending_ = false;
+            showStatusToast("CHARACTER SWAP CANCELLED");
+            return true;
+        }
+        if (!layout.charSwapConfirmBanner.contains(x, y)) {
+            charSwapConfirmPending_ = false;
+        } else {
+            return true;
+        }
+    }
+
+    // 2. Top Utility Row: Top HUD Mode | Auto-Dim | Settings
     if (layout.hudModeButton.contains(x, y)) {
         const TopHudMode nextMode = (bridge.requestedTopHudMode() == TopHudMode::CleanTop)
                                         ? TopHudMode::ClassicTop
                                         : TopHudMode::CleanTop;
         bridge.pushCommand({CommandType::SetTopHudMode, static_cast<int32_t>(nextMode)});
-        statusMessage_ = (nextMode == TopHudMode::CleanTop) ? "CLEAN TOP HUD" : "CLASSIC TOP HUD";
+        showStatusToast((nextMode == TopHudMode::CleanTop) ? "CLEAN TOP HUD" : "CLASSIC TOP HUD");
         return true;
     }
     if (layout.autoDimButton.contains(x, y)) {
         const AutoDimPreset nextPreset = powerCtrl.cycleAutoDimPreset();
-        statusMessage_ = autoDimPresetLabel(nextPreset);
+        if (hudCfg) {
+            hudCfg->setAutoDimPreset(nextPreset, true);
+        }
+        showStatusToast(autoDimPresetLabel(nextPreset));
         return true;
     }
     if (layout.portSettingsButton.contains(x, y)) {
-        bridge.pushCommand({CommandType::OpenPortSettings, 0});
-        statusMessage_ = "OPENING PORT SETTINGS";
+        openSettings();
         return true;
     }
 
     // 3. Stage Actions: Reset Area | Return to Hub / Delfino Plaza
     if (layout.resetAreaButton.contains(x, y)) {
         bridge.pushCommand({CommandType::ResetArea, 0});
-        statusMessage_ = "RESETTING AREA";
+        showStatusToast("RESETTING AREA");
         return true;
     }
     if (layout.returnHubButton.contains(x, y)) {
         if (needsHubReturnConfirmation(snap)) {
             hubConfirmPending_ = true;
-            statusMessage_ = "CONFIRM EXIT TO DELFINO PLAZA?";
+            showStatusToast("CONFIRM EXIT TO DELFINO PLAZA?");
             return true;
         }
         bridge.pushCommand({CommandType::ReturnToHub, 0});
-        statusMessage_ = "RETURNING TO DELFINO PLAZA";
+        showStatusToast("RETURNING TO DELFINO PLAZA");
         return true;
     }
 
-    // 4. Unlocked Character Switcher (strictly filters by unlockedCharMask)
+    // 4. Unlocked Character Switcher (strictly filters by unlockedCharMask; confirms mid-stage reload)
     const auto chars = buildQuickDeckCharacters(snap);
     for (int i = 0; i < kQuickDeckCharacterCount; ++i) {
         if (layout.characterButtons[static_cast<size_t>(i)].contains(x, y)) {
             const auto& entry = chars[static_cast<size_t>(i)];
             if (!entry.unlocked) {
-                statusMessage_ = "CHARACTER LOCKED";
+                showStatusToast("CHARACTER LOCKED");
                 return true;
             }
             if (entry.active) {
-                statusMessage_ = std::string(entry.shortLabel) + " ACTIVE";
+                showStatusToast(std::string(entry.shortLabel) + " ACTIVE");
+                return true;
+            }
+            if (needsCharacterSwapConfirmation(snap)) {
+                charSwapConfirmPending_ = true;
+                pendingSwapChar_ = entry.id;
+                showStatusToast(std::string("CONFIRM RELOAD AS ") + entry.shortLabel + "?");
                 return true;
             }
             bridge.pushCommand({CommandType::SwapCharacter, static_cast<int32_t>(entry.id)});
-            statusMessage_ = std::string("SWAPPING TO ") + entry.shortLabel;
+            showStatusToast(std::string("SWAPPING TO ") + entry.shortLabel);
             return true;
         }
     }
@@ -531,42 +707,36 @@ bool QuickDeckController::onTap(const Rect& contentCard,
         const QuickDeckSlotLayout& sl = layout.slots[static_cast<size_t>(i)];
         if (sl.saveButton.contains(x, y)) {
             bridge.pushCommand({CommandType::SavePortableState, i});
-            statusMessage_ = "SAVING PORTABLE SLOT " + std::to_string(i + 1);
+            showStatusToast("SAVING PORTABLE SLOT " + std::to_string(i + 1));
             return true;
         }
         if (sl.loadButton.contains(x, y)) {
             QuickDeckSlotInfo info;
             if (!slots.getSlot(i, info)) {
-                statusMessage_ = "SLOT " + std::to_string(i + 1) + " EMPTY";
+                showStatusToast("SLOT " + std::to_string(i + 1) + " EMPTY");
                 return true;
             }
             bridge.pushCommand({CommandType::LoadPortableState, i});
-            statusMessage_ = "LOADING PORTABLE SLOT " + std::to_string(i + 1);
+            showStatusToast("LOADING PORTABLE SLOT " + std::to_string(i + 1));
             return true;
         }
         if (experimentalExactStates_) {
             if (sl.exactSaveButton.contains(x, y)) {
                 bridge.pushCommand({CommandType::SaveExactState, i});
-                statusMessage_ = "SAVING EXACT SLOT " + std::to_string(i + 1);
+                showStatusToast("SAVING EXACT SLOT " + std::to_string(i + 1));
                 return true;
             }
             if (sl.exactLoadButton.contains(x, y)) {
                 QuickDeckSlotInfo info;
                 if (!slots.getSlot(i, info) || !info.hasExact) {
-                    statusMessage_ = "EXACT SLOT " + std::to_string(i + 1) + " EMPTY";
+                    showStatusToast("EXACT SLOT " + std::to_string(i + 1) + " EMPTY");
                     return true;
                 }
                 bridge.pushCommand({CommandType::LoadExactState, i});
-                statusMessage_ = "LOADING EXACT SLOT " + std::to_string(i + 1);
+                showStatusToast("LOADING EXACT SLOT " + std::to_string(i + 1));
                 return true;
             }
         }
-    }
-
-    // 6. Experimental Exact Save States Opt-In Toggle
-    if (layout.experimentalToggleButton.contains(x, y)) {
-        setExperimentalExactStates(!experimentalExactStates_, &bridge);
-        return true;
     }
 
     return false;

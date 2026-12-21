@@ -42,6 +42,22 @@ bool shouldEnableDualWindow() {
     return true;
 }
 
+struct ScaledDrawablePoint {
+    int drawW;
+    int drawH;
+    float x;
+    float y;
+};
+
+ScaledDrawablePoint scaleWindowPoint(SDL_Window* win, int winX, int winY) {
+    int winW = 1, winH = 1, drawW = 1, drawH = 1;
+    SDL_GetWindowSize(win, &winW, &winH);
+    SDL_GL_GetDrawableSize(win, &drawW, &drawH);
+    const float sx = winW > 0 ? static_cast<float>(drawW) / static_cast<float>(winW) : 1.0f;
+    const float sy = winH > 0 ? static_cast<float>(drawH) / static_cast<float>(winH) : 1.0f;
+    return {drawW, drawH, static_cast<float>(winX) * sx, static_cast<float>(winY) * sy};
+}
+
 }  // namespace
 
 extern "C" {
@@ -185,24 +201,6 @@ int eclipse_ds_desktop_handle_event(const union SDL_Event* ev) {
     }
 
     switch (ev->type) {
-    case SDL_KEYDOWN:
-    case SDL_KEYUP:
-        if (ev->key.keysym.scancode == SDL_SCANCODE_H) {
-            if (ev->type == SDL_KEYDOWN && !ev->key.repeat) {
-                eclipse_ds::CompanionBridge& bridge = eclipse_ds::globalBridge();
-                const eclipse_ds::TopHudMode nextMode =
-                    (bridge.requestedTopHudMode() == eclipse_ds::TopHudMode::CleanTop)
-                        ? eclipse_ds::TopHudMode::ClassicTop
-                        : eclipse_ds::TopHudMode::CleanTop;
-                bridge.pushCommand({eclipse_ds::CommandType::SetTopHudMode,
-                                    static_cast<int32_t>(nextMode)});
-                std::fprintf(stderr, "[eclipse-ds] hotkey H: requesting %s\n",
-                             nextMode == eclipse_ds::TopHudMode::CleanTop ? "CleanTop" : "ClassicTop");
-            }
-            return 1;
-        }
-        return 0;
-
     case SDL_WINDOWEVENT:
         if (ev->window.windowID != s_compWindowId) return 0;
         if (ev->window.event == SDL_WINDOWEVENT_CLOSE) {
@@ -214,15 +212,10 @@ int eclipse_ds_desktop_handle_event(const union SDL_Event* ev) {
     case SDL_MOUSEBUTTONDOWN:
         if (ev->button.windowID != s_compWindowId) return 0;
         if (ev->button.button == SDL_BUTTON_LEFT) {
-            int winW = 1, winH = 1, drawW = 1, drawH = 1;
-            SDL_GetWindowSize(s_compWindow, &winW, &winH);
-            SDL_GL_GetDrawableSize(s_compWindow, &drawW, &drawH);
-            const float sx = winW > 0 ? static_cast<float>(drawW) / static_cast<float>(winW) : 1.0f;
-            const float sy = winH > 0 ? static_cast<float>(drawH) / static_cast<float>(winH) : 1.0f;
-            s_renderer.onPointerEvent(drawW, drawH, 0,
+            const ScaledDrawablePoint pt = scaleWindowPoint(s_compWindow, ev->button.x, ev->button.y);
+            s_renderer.onPointerEvent(pt.drawW, pt.drawH, 0,
                                       eclipse_ds::PointerAction::Down,
-                                      static_cast<float>(ev->button.x) * sx,
-                                      static_cast<float>(ev->button.y) * sy,
+                                      pt.x, pt.y,
                                       eclipse_ds::globalBridge());
         }
         return 1;
@@ -230,15 +223,10 @@ int eclipse_ds_desktop_handle_event(const union SDL_Event* ev) {
     case SDL_MOUSEBUTTONUP:
         if (ev->button.windowID != s_compWindowId) return 0;
         if (ev->button.button == SDL_BUTTON_LEFT) {
-            int winW = 1, winH = 1, drawW = 1, drawH = 1;
-            SDL_GetWindowSize(s_compWindow, &winW, &winH);
-            SDL_GL_GetDrawableSize(s_compWindow, &drawW, &drawH);
-            const float sx = winW > 0 ? static_cast<float>(drawW) / static_cast<float>(winW) : 1.0f;
-            const float sy = winH > 0 ? static_cast<float>(drawH) / static_cast<float>(winH) : 1.0f;
-            s_renderer.onPointerEvent(drawW, drawH, 0,
+            const ScaledDrawablePoint pt = scaleWindowPoint(s_compWindow, ev->button.x, ev->button.y);
+            s_renderer.onPointerEvent(pt.drawW, pt.drawH, 0,
                                       eclipse_ds::PointerAction::Up,
-                                      static_cast<float>(ev->button.x) * sx,
-                                      static_cast<float>(ev->button.y) * sy,
+                                      pt.x, pt.y,
                                       eclipse_ds::globalBridge());
         }
         return 1;
@@ -246,15 +234,10 @@ int eclipse_ds_desktop_handle_event(const union SDL_Event* ev) {
     case SDL_MOUSEMOTION:
         if (ev->motion.windowID != s_compWindowId) return 0;
         if (ev->motion.state & SDL_BUTTON_LMASK) {
-            int winW = 1, winH = 1, drawW = 1, drawH = 1;
-            SDL_GetWindowSize(s_compWindow, &winW, &winH);
-            SDL_GL_GetDrawableSize(s_compWindow, &drawW, &drawH);
-            const float sx = winW > 0 ? static_cast<float>(drawW) / static_cast<float>(winW) : 1.0f;
-            const float sy = winH > 0 ? static_cast<float>(drawH) / static_cast<float>(winH) : 1.0f;
-            s_renderer.onPointerEvent(drawW, drawH, 0,
+            const ScaledDrawablePoint pt = scaleWindowPoint(s_compWindow, ev->motion.x, ev->motion.y);
+            s_renderer.onPointerEvent(pt.drawW, pt.drawH, 0,
                                       eclipse_ds::PointerAction::Move,
-                                      static_cast<float>(ev->motion.x) * sx,
-                                      static_cast<float>(ev->motion.y) * sy,
+                                      pt.x, pt.y,
                                       eclipse_ds::globalBridge());
         }
         return 1;
@@ -262,20 +245,15 @@ int eclipse_ds_desktop_handle_event(const union SDL_Event* ev) {
     case SDL_MOUSEWHEEL:
         if (ev->wheel.windowID != s_compWindowId) return 0;
         {
-            int winW = 1, winH = 1, drawW = 1, drawH = 1;
             int mx = 0, my = 0;
-            SDL_GetWindowSize(s_compWindow, &winW, &winH);
-            SDL_GL_GetDrawableSize(s_compWindow, &drawW, &drawH);
             SDL_GetMouseState(&mx, &my);
-            const float sx = winW > 0 ? static_cast<float>(drawW) / static_cast<float>(winW) : 1.0f;
-            const float sy = winH > 0 ? static_cast<float>(drawH) / static_cast<float>(winH) : 1.0f;
+            const ScaledDrawablePoint pt = scaleWindowPoint(s_compWindow, mx, my);
             float wheelY = static_cast<float>(ev->wheel.y);
             if (ev->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
                 wheelY = -wheelY;
             }
-            s_renderer.onScrollWheel(drawW, drawH,
-                                     static_cast<float>(mx) * sx,
-                                     static_cast<float>(my) * sy,
+            s_renderer.onScrollWheel(pt.drawW, pt.drawH,
+                                     pt.x, pt.y,
                                      wheelY,
                                      eclipse_ds::globalBridge());
         }

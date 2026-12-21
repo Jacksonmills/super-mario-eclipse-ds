@@ -89,8 +89,15 @@ bool readPngRgba(const std::string& path, RgbaImage& outImage);
 bool writeStageBoundsMeta(const std::string& path, const StageMapBounds& bounds);
 bool readStageBoundsMeta(const std::string& path, StageMapBounds& outBounds);
 
-// Checks custom_maps/<stageKey>.png first, then baked_maps/<discHash>/<stageKey>.png+.meta,
-// and on cache miss bakes offline from collision triangles and persists to local cache.
+// Returns ordered candidate stems (without .png/.meta extension) for custom_maps/ lookup:
+// clean human-readable names (e.g. s01_delfino_plaza_e2, s01_delfino_plaza, s01_e2, s01)
+// FIRST, falling back to collision-hash-qualified <stageKey>.
+std::vector<std::string> buildCustomMapCandidateStems(const std::string& stageKey,
+                                                      uint8_t episodeId = 0xFF);
+
+// Checks human-readable custom_maps/<stem>.png (falling back to <stageKey>.png) first,
+// then baked_maps/<discHash>/<stageKey>.png+.meta, and on cache miss bakes offline from
+// collision triangles and persists to local cache.
 bool loadOrBakeStageMap(const std::string& customMapsDir,
                         const std::string& cacheRootDir,
                         const std::string& discHash,
@@ -98,7 +105,8 @@ bool loadOrBakeStageMap(const std::string& customMapsDir,
                         const MapTriangle* tris,
                         size_t count,
                         uint32_t resolution,
-                        BakedStageMap& outMap);
+                        BakedStageMap& outMap,
+                        uint8_t episodeId = 0xFF);
 
 // Thread-safe active stage map store shared between game-thread map_export and CompanionRenderer.
 class StageMapStore {

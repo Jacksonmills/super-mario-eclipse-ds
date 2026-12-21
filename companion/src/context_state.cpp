@@ -1,4 +1,5 @@
 #include "eclipse_ds/context_state.h"
+#include "eclipse_ds/character_meta.h"
 
 #include <algorithm>
 #include <cmath>
@@ -55,12 +56,12 @@ std::string formatPercent(float ratio) {
 
 std::array<CharacterBadge, 4> buildCharacterBadges(uint8_t mask) {
     const uint8_t effectiveMask = static_cast<uint8_t>(mask | kCharBitMario);
-    return {{
-        {CharacterId::Mario, "M", "MARIO", (effectiveMask & kCharBitMario) != 0},
-        {CharacterId::Luigi, "L", "LUIGI", (effectiveMask & kCharBitLuigi) != 0},
-        {CharacterId::Piantissimo, "P", "PIANTISSIMO", (effectiveMask & kCharBitPiantissimo) != 0},
-        {CharacterId::ShadowMario, "SM", "SHADOW MARIO", (effectiveMask & kCharBitShadowMario) != 0},
-    }};
+    std::array<CharacterBadge, 4> badges{};
+    for (size_t i = 0; i < kCharacterMetaTable.size(); ++i) {
+        const CharacterMeta& m = kCharacterMetaTable[i];
+        badges[i] = {m.id, m.badgeCode, m.upperName, (effectiveMask & m.unlockBit) != 0};
+    }
+    return badges;
 }
 
 }  // namespace

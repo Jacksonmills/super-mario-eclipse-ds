@@ -1,4 +1,5 @@
 #include "eclipse_ds/context_state.h"
+#include "eclipse_ds/character_meta.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -28,41 +29,13 @@ constexpr ContextColor kTabBg = rgbaHex(0x0C1020, 0.98f);
 constexpr ContextColor kEclipseGold = rgbaHex(0xF8C64A, 1.0f);
 constexpr ContextColor kFluddCyan = rgbaHex(0x36D7FF, 1.0f);
 constexpr ContextColor kBlueCoinTint = rgbaHex(0x4DA3FF, 1.0f);
-constexpr ContextColor kMarioRed = rgbaHex(0xEB4D4B, 1.0f);
-constexpr ContextColor kLuigiGreen = rgbaHex(0x4EE085, 1.0f);
-constexpr ContextColor kPiantiAmber = rgbaHex(0xF29F3D, 1.0f);
-constexpr ContextColor kShadowPurple = rgbaHex(0xA66BFF, 1.0f);
 constexpr ContextColor kTextPrimary = rgbaHex(0xF1F5FF, 1.0f);
 constexpr ContextColor kTextMuted = rgbaHex(0x9AA9CC, 0.92f);
 constexpr ContextColor kTextDim = rgbaHex(0x5E6C8F, 0.75f);
 constexpr ContextColor kTrackBg = rgbaHex(0x0A0E1B, 1.0f);
 
-DiscIconId iconForCharacter(CharacterId id) {
-    switch (id) {
-    case CharacterId::Mario:
-        return DiscIconId::CharMario;
-    case CharacterId::Luigi:
-        return DiscIconId::CharLuigi;
-    case CharacterId::Piantissimo:
-        return DiscIconId::CharPiantissimo;
-    case CharacterId::ShadowMario:
-        return DiscIconId::CharShadowMario;
-    }
-    return DiscIconId::CharMario;
-}
-
 ContextColor accentForCharacter(CharacterId id) {
-    switch (id) {
-    case CharacterId::Mario:
-        return kMarioRed;
-    case CharacterId::Luigi:
-        return kLuigiGreen;
-    case CharacterId::Piantissimo:
-        return kPiantiAmber;
-    case CharacterId::ShadowMario:
-        return kShadowPurple;
-    }
-    return kEclipseGold;
+    return rgbaHex(characterMeta(id).accentHex, 1.0f);
 }
 
 void drawPowerFooter(ContextCanvas& canvas,
@@ -293,7 +266,7 @@ void renderFileSelectContextView(ContextCanvas& canvas,
                 canvas.fillRect(bRect, rgbaHex(0x1E2A4D, 1.0f));
                 canvas.strokeRect(bRect, 1.4f, accent);
                 const float cIcon = std::min(bRect.h * 0.72f, bRect.w * 0.40f);
-                canvas.drawIcon(iconForCharacter(badge.id),
+                canvas.drawIcon(characterMeta(badge.id).icon,
                                 {bRect.x + 3.0f, bRect.y + (bRect.h - cIcon) * 0.5f, cIcon, cIcon},
                                 kTextPrimary, accent);
                 canvas.drawText(badge.shortCode,

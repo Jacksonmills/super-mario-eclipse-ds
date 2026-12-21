@@ -108,43 +108,12 @@ public final class ScreenSetupStore {
 
     public static void save(File file, Config config) throws IOException {
         if (file == null) throw new IOException("Screen setup path is null");
-        File parent = file.getParentFile();
-        if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.exists()) {
-            throw new IOException("Could not create directory: " + parent);
-        }
-        byte[] bytes = serialize(config).getBytes(StandardCharsets.UTF_8);
-        File tmp = new File(parent != null ? parent : new File("."), file.getName() + ".tmp");
-        try (FileOutputStream out = new FileOutputStream(tmp)) {
-            out.write(bytes);
-            out.getFD().sync();
-        }
-        if (file.exists() && !tmp.renameTo(file)) {
-            if (!file.delete() || !tmp.renameTo(file)) {
-                tmp.delete();
-                throw new IOException("Could not replace screen setup file: " + file);
-            }
-        } else if (!file.exists() && !tmp.renameTo(file)) {
-            tmp.delete();
-            throw new IOException("Could not write screen setup file: " + file);
-        }
+        writeUtf8FileAtomic(file, serialize(config));
     }
 
     public static Config load(File file) {
-        if (file == null || !file.isFile()) return Config.defaults();
-        long len = file.length();
-        if (len <= 0 || len > 65536) return Config.defaults();
-        byte[] buf = new byte[(int) len];
-        int offset = 0;
-        try (FileInputStream in = new FileInputStream(file)) {
-            while (offset < buf.length) {
-                int n = in.read(buf, offset, buf.length - offset);
-                if (n <= 0) break;
-                offset += n;
-            }
-        } catch (IOException e) {
-            return Config.defaults();
-        }
-        return parse(new String(buf, 0, offset, StandardCharsets.UTF_8));
+        String text = readUtf8File(file);
+        return text == null ? Config.defaults() : parse(text);
     }
 
     /**
@@ -152,35 +121,14 @@ public final class ScreenSetupStore {
      * (filesDir/game/eclipse_ds.cfg). Returns null when the file or key is absent.
      */
     public static Boolean readCompanionTopHudClean(File companionCfg) {
-        if (companionCfg == null || !companionCfg.isFile()) return null;
-        long len = companionCfg.length();
-        if (len <= 0 || len > 65536) return null;
-        byte[] buf = new byte[(int) len];
-        int offset = 0;
-        try (FileInputStream in = new FileInputStream(companionCfg)) {
-            while (offset < buf.length) {
-                int n = in.read(buf, offset, buf.length - offset);
-                if (n <= 0) break;
-                offset += n;
-            }
-        } catch (IOException e) {
-            return null;
+        String val = readCompanionConfigValue(companionCfg, "top_hud_mode");
+        if (val == null) return null;
+        String norm = val.toLowerCase(java.util.Locale.ROOT);
+        if ("clean".equals(norm) || "cleantop".equals(norm) || "clean_top".equals(norm) || "0".equals(norm)) {
+            return Boolean.TRUE;
         }
-        String text = new String(buf, 0, offset, StandardCharsets.UTF_8);
-        for (String raw : text.split("\\r?\\n")) {
-            String line = raw.trim();
-            if (line.isEmpty() || line.startsWith("#")) continue;
-            int eq = line.indexOf('=');
-            if (eq <= 0) continue;
-            String key = line.substring(0, eq).trim().toLowerCase(java.util.Locale.ROOT);
-            if (!"top_hud_mode".equals(key)) continue;
-            String val = line.substring(eq + 1).trim().toLowerCase(java.util.Locale.ROOT);
-            if ("clean".equals(val) || "cleantop".equals(val) || "clean_top".equals(val) || "0".equals(val)) {
-                return Boolean.TRUE;
-            }
-            if ("classic".equals(val) || "classictop".equals(val) || "classic_top".equals(val) || "1".equals(val)) {
-                return Boolean.FALSE;
-            }
+        if ("classic".equals(norm) || "classictop".equals(norm) || "classic_top".equals(norm) || "1".equals(norm)) {
+            return Boolean.FALSE;
         }
         return null;
     }
@@ -190,30 +138,103 @@ public final class ScreenSetupStore {
      * any unrelated keys or comments managed by the C++ companion runtime.
      */
     public static void writeCompanionTopHudClean(File companionCfg, boolean cleanTop) throws IOException {
-        if (companionCfg == null) throw new IOException("Companion config path is null");
-        File parent = companionCfg.getParentFile();
+        writeCompanionConfigValue(companionCfg, "top_hud_mode", cleanTop ? "clean" : "classic");
+    }
+
+    /**
+     * Reads experimental_exact_states (1/0) from filesDir/game/eclipse_ds.cfg.
+     * Returns null when absent (caller treats absent as disabled / false).
+     */
+    public static Boolean readCompanionExperimentalExactStates(File companionCfg) {
+        String val = readCompanionConfigValue(companionCfg, "experimental_exact_states");
+        if (val == null) return null;
+        String norm = val.toLowerCase(java.util.Locale.ROOT);
+        if ("1".equals(norm) || "true".equals(norm) || "on".equals(norm) || "yes".equals(norm)) {
+            return Boolean.TRUE;
+        }
+        if ("0".equals(norm) || "false".equals(norm) || "off".equals(norm) || "no".equals(norm)) {
+            return Boolean.FALSE;
+        }
+        return null;
+    }
+
+    /**
+     * Atomically updates experimental_exact_states in filesDir/game/eclipse_ds.cfg while
+     * preserving top_hud_mode and any other companion preferences.
+     */
+    public static void writeCompanionExperimentalExactStates(File companionCfg, boolean enabled) throws IOException {
+        writeCompanionConfigValue(companionCfg, "experimental_exact_states", enabled ? "1" : "0");
+    }
+
+    private static String readUtf8File(File file) {
+        if (file == null || !file.isFile()) return null;
+        long len = file.length();
+        if (len <= 0 || len > 65536) return null;
+        byte[] buf = new byte[(int) len];
+        int offset = 0;
+        try (FileInputStream in = new FileInputStream(file)) {
+            while (offset < buf.length) {
+                int n = in.read(buf, offset, buf.length - offset);
+                if (n <= 0) break;
+                offset += n;
+            }
+        } catch (IOException e) {
+            return null;
+        }
+        return new String(buf, 0, offset, StandardCharsets.UTF_8);
+    }
+
+    private static void writeUtf8FileAtomic(File file, String content) throws IOException {
+        if (file == null) throw new IOException("Config path is null");
+        File parent = file.getParentFile();
         if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.exists()) {
             throw new IOException("Could not create directory: " + parent);
         }
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        File tmp = new File(parent != null ? parent : new File("."), file.getName() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(bytes);
+            out.getFD().sync();
+        }
+        if (file.exists() && !tmp.renameTo(file)) {
+            if (!file.delete() || !tmp.renameTo(file)) {
+                tmp.delete();
+                throw new IOException("Could not replace config file: " + file);
+            }
+        } else if (!file.exists() && !tmp.renameTo(file)) {
+            tmp.delete();
+            throw new IOException("Could not write config file: " + file);
+        }
+    }
+
+    private static String readCompanionConfigValue(File companionCfg, String targetKey) {
+        String text = readUtf8File(companionCfg);
+        if (text == null) return null;
+        for (String raw : text.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            int eq = line.indexOf('=');
+            if (eq <= 0) continue;
+            String key = line.substring(0, eq).trim().toLowerCase(java.util.Locale.ROOT);
+            if (targetKey.equals(key)) {
+                return line.substring(eq + 1).trim();
+            }
+        }
+        return null;
+    }
+
+    private static void writeCompanionConfigValue(File companionCfg, String targetKey, String value) throws IOException {
+        if (companionCfg == null) throw new IOException("Companion config path is null");
         java.util.List<String> lines = new java.util.ArrayList<>();
         boolean replaced = false;
-        String entry = "top_hud_mode = " + (cleanTop ? "clean" : "classic");
-        if (companionCfg.isFile() && companionCfg.length() > 0 && companionCfg.length() <= 65536) {
-            byte[] buf = new byte[(int) companionCfg.length()];
-            int offset = 0;
-            try (FileInputStream in = new FileInputStream(companionCfg)) {
-                while (offset < buf.length) {
-                    int n = in.read(buf, offset, buf.length - offset);
-                    if (n <= 0) break;
-                    offset += n;
-                }
-            }
-            String existing = new String(buf, 0, offset, StandardCharsets.UTF_8);
+        String entry = targetKey + " = " + value;
+        String existing = readUtf8File(companionCfg);
+        if (existing != null) {
             for (String raw : existing.split("\\r?\\n")) {
                 String trimmed = raw.trim();
                 int eq = trimmed.indexOf('=');
                 if (!trimmed.isEmpty() && !trimmed.startsWith("#") && eq > 0
-                        && "top_hud_mode".equals(trimmed.substring(0, eq).trim().toLowerCase(java.util.Locale.ROOT))) {
+                        && targetKey.equals(trimmed.substring(0, eq).trim().toLowerCase(java.util.Locale.ROOT))) {
                     if (!replaced) {
                         lines.add(entry);
                         replaced = true;
@@ -233,21 +254,7 @@ public final class ScreenSetupStore {
         for (String l : lines) {
             sb.append(l).append('\n');
         }
-        byte[] bytes = sb.toString().getBytes(StandardCharsets.UTF_8);
-        File tmp = new File(parent != null ? parent : new File("."), companionCfg.getName() + ".tmp");
-        try (FileOutputStream out = new FileOutputStream(tmp)) {
-            out.write(bytes);
-            out.getFD().sync();
-        }
-        if (companionCfg.exists() && !tmp.renameTo(companionCfg)) {
-            if (!companionCfg.delete() || !tmp.renameTo(companionCfg)) {
-                tmp.delete();
-                throw new IOException("Could not replace companion config file: " + companionCfg);
-            }
-        } else if (!companionCfg.exists() && !tmp.renameTo(companionCfg)) {
-            tmp.delete();
-            throw new IOException("Could not write companion config file: " + companionCfg);
-        }
+        writeUtf8FileAtomic(companionCfg, sb.toString());
     }
 
     private static int parseDisplayId(String value) {

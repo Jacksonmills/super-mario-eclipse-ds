@@ -4,6 +4,7 @@
 #include "state_export.h"
 #include "command_exec.h"
 #include "file_select_export.h"
+#include "game_state_helpers.h"
 #include "map_export.h"
 #include "eclipse_ds/bridge_c.h"
 
@@ -11,6 +12,7 @@
 #include <GC2D/GCConsole2.hpp>
 #include <GC2D/ScrnFader.hpp>
 #include <JSystem/J2D/J2DPane.hpp>
+#include <JSystem/J2D/J2DScreen.hpp>
 #include <JSystem/JKernel/JKRFileLoader.hpp>
 #include <JSystem/JUtility/JUTResFont.hpp>
 #include <JSystem/ResTIMG.hpp>
@@ -77,30 +79,20 @@ static const StageMeta* findStageMeta(uint8_t shineStage) {
     return 0;
 }
 
-static bool getShineCollected(const TFlagManager* flags, uint16_t shineId) {
-    if (!flags || shineId >= 240) {
-        return false;
-    }
-    if (shineId < 120) {
-        return flags->getFlag(0x10000u + shineId) != 0;
-    }
-    return flags->getFlag(0x60040u + (shineId - 120u)) != 0;
-}
-
 static uint16_t countStageShines(const TFlagManager* flags, uint8_t shineStage) {
     if (!flags) return 0;
     uint16_t got = 0;
     if (shineStage == 0) {
-        return getShineCollected(flags, 86) ? 1 : 0;
+        return eclipse_ds_get_shine_collected(flags, 86) ? 1 : 0;
     }
     if (shineStage == 1) {
-        for (uint16_t id = 87; id <= 99; ++id) got += getShineCollected(flags, id) ? 1 : 0;
-        for (uint16_t id = 116; id <= 119; ++id) got += getShineCollected(flags, id) ? 1 : 0;
-        got += getShineCollected(flags, 107) ? 1 : 0;
-        got += getShineCollected(flags, 239) ? 1 : 0;
-        for (uint16_t id = 70; id <= 85; ++id) got += getShineCollected(flags, id) ? 1 : 0;
-        for (uint16_t id = 108; id <= 115; ++id) got += getShineCollected(flags, id) ? 1 : 0;
-        for (uint16_t id = 221; id <= 238; ++id) got += getShineCollected(flags, id) ? 1 : 0;
+        for (uint16_t id = 87; id <= 99; ++id) got += eclipse_ds_get_shine_collected(flags, id) ? 1 : 0;
+        for (uint16_t id = 116; id <= 119; ++id) got += eclipse_ds_get_shine_collected(flags, id) ? 1 : 0;
+        got += eclipse_ds_get_shine_collected(flags, 107) ? 1 : 0;
+        got += eclipse_ds_get_shine_collected(flags, 239) ? 1 : 0;
+        for (uint16_t id = 70; id <= 85; ++id) got += eclipse_ds_get_shine_collected(flags, id) ? 1 : 0;
+        for (uint16_t id = 108; id <= 115; ++id) got += eclipse_ds_get_shine_collected(flags, id) ? 1 : 0;
+        for (uint16_t id = 221; id <= 238; ++id) got += eclipse_ds_get_shine_collected(flags, id) ? 1 : 0;
         return got;
     }
     if (shineStage >= 2 && shineStage <= 8) {
@@ -117,38 +109,38 @@ static uint16_t countStageShines(const TFlagManager* flags, uint8_t shineStage) 
             base = 50;
             coin100 = 105;
         }
-        for (uint16_t i = 0; i < 10; ++i) got += getShineCollected(flags, (uint16_t)(base + i)) ? 1 : 0;
-        got += getShineCollected(flags, coin100) ? 1 : 0;
+        for (uint16_t i = 0; i < 10; ++i) got += eclipse_ds_get_shine_collected(flags, (uint16_t)(base + i)) ? 1 : 0;
+        got += eclipse_ds_get_shine_collected(flags, coin100) ? 1 : 0;
         return got;
     }
     if (shineStage >= 61 && shineStage <= 64) {
         const uint16_t idx = (uint16_t)(shineStage - 61);
         const uint16_t base = (uint16_t)(120 + idx * 10);
-        for (uint16_t i = 0; i < 10; ++i) got += getShineCollected(flags, (uint16_t)(base + i)) ? 1 : 0;
-        got += getShineCollected(flags, (uint16_t)(207 + idx)) ? 1 : 0;
+        for (uint16_t i = 0; i < 10; ++i) got += eclipse_ds_get_shine_collected(flags, (uint16_t)(base + i)) ? 1 : 0;
+        got += eclipse_ds_get_shine_collected(flags, (uint16_t)(207 + idx)) ? 1 : 0;
         return got;
     }
     if (shineStage == 65) {
-        for (uint16_t id = 160; id <= 165; ++id) got += getShineCollected(flags, id) ? 1 : 0;
-        got += getShineCollected(flags, 211) ? 1 : 0;
+        for (uint16_t id = 160; id <= 165; ++id) got += eclipse_ds_get_shine_collected(flags, id) ? 1 : 0;
+        got += eclipse_ds_get_shine_collected(flags, 211) ? 1 : 0;
         return got;
     }
     if (shineStage == 66) {
-        for (uint16_t id = 166; id <= 170; ++id) got += getShineCollected(flags, id) ? 1 : 0;
-        got += getShineCollected(flags, 212) ? 1 : 0;
+        for (uint16_t id = 166; id <= 170; ++id) got += eclipse_ds_get_shine_collected(flags, id) ? 1 : 0;
+        got += eclipse_ds_get_shine_collected(flags, 212) ? 1 : 0;
         return got;
     }
     if (shineStage >= 67 && shineStage <= 74 && shineStage != 71) {
         uint16_t idx = (uint16_t)(shineStage - 67);
         if (shineStage > 71) --idx;  // skip unused 71
         const uint16_t base = (uint16_t)(171 + idx * 4);
-        for (uint16_t i = 0; i < 4; ++i) got += getShineCollected(flags, (uint16_t)(base + i)) ? 1 : 0;
-        got += getShineCollected(flags, (uint16_t)(213 + idx)) ? 1 : 0;
+        for (uint16_t i = 0; i < 4; ++i) got += eclipse_ds_get_shine_collected(flags, (uint16_t)(base + i)) ? 1 : 0;
+        got += eclipse_ds_get_shine_collected(flags, (uint16_t)(213 + idx)) ? 1 : 0;
         return got;
     }
     if (shineStage == 76) {
-        for (uint16_t id = 199; id <= 206; ++id) got += getShineCollected(flags, id) ? 1 : 0;
-        got += getShineCollected(flags, 220) ? 1 : 0;
+        for (uint16_t id = 199; id <= 206; ++id) got += eclipse_ds_get_shine_collected(flags, id) ? 1 : 0;
+        got += eclipse_ds_get_shine_collected(flags, 220) ? 1 : 0;
         return got;
     }
     return 0;
@@ -206,6 +198,14 @@ static void extractDiscIconsIfMounted() {
         {ECLIPSE_DS_ICON_DIGIT_0 + 7, "/game_6/timg/coin_number_7.bti"},
         {ECLIPSE_DS_ICON_DIGIT_0 + 8, "/game_6/timg/coin_number_8.bti"},
         {ECLIPSE_DS_ICON_DIGIT_0 + 9, "/game_6/timg/coin_number_9.bti"},
+        {ECLIPSE_DS_ICON_NOZZLE_SPRAY, "/game_6/timg/water_nozzle_01.bti"},
+        {ECLIPSE_DS_ICON_NOZZLE_HOVER, "/game_6/timg/water_nozzle_02.bti"},
+        {ECLIPSE_DS_ICON_NOZZLE_ROCKET, "/game_6/timg/water_nozzle_03.bti"},
+        {ECLIPSE_DS_ICON_NOZZLE_TURBO, "/game_6/timg/water_nozzle_04.bti"},
+        {ECLIPSE_DS_ICON_NOZZLE_YOSHI, "/game_6/timg/juice_icon.bti"},
+        {ECLIPSE_DS_ICON_ABILITY_BALLOON, "/game_6/timg/balloon_icon.bti"},
+        {ECLIPSE_DS_ICON_ABILITY_BRUSH, "/game_6/timg/sm_brush.bti"},
+        {ECLIPSE_DS_ICON_RED_COIN, "/game_6/timg/redcoin_icon.bti"},
     };
     const size_t n = sizeof(kIcons) / sizeof(kIcons[0]);
     for (size_t i = 0; i < n; ++i) {
@@ -358,34 +358,15 @@ static void extractDiscFontIfLoaded() {
 
 static uint8_t mapGamePhase(const TApplication* app) {
     if (!app) return ECLIPSE_DS_PHASE_BOOT;
-    switch (app->mAppState) {
-    case TApplication::APP_STATE_WAIT:
-    case TApplication::APP_STATE_BOOT:
-    case TApplication::APP_STATE_NLOGO:
-        return ECLIPSE_DS_PHASE_BOOT;
-    case TApplication::APP_STATE_TITLE:
-        return ECLIPSE_DS_PHASE_TITLE;
-    case TApplication::APP_STATE_MENU:
-        return ECLIPSE_DS_PHASE_FILE_SELECT;
-    case TApplication::APP_STATE_MOVIE:
-        return ECLIPSE_DS_PHASE_CUTSCENE;
-    case TApplication::APP_STATE_GAMEPLAY: {
-        TMarDirector* dir = gpMarDirector;
-        if (!dir) return ECLIPSE_DS_PHASE_LOADING;
-        if (dir->mState == TMarDirector::STATE_UNK0 || dir->mState == TMarDirector::STATE_UNK1) {
-            return ECLIPSE_DS_PHASE_LOADING;
-        }
-        if (dir->mState == TMarDirector::STATE_PAUSE_MENU) {
-            return ECLIPSE_DS_PHASE_PAUSE;
-        }
-        if (dir->isDemoModeNow()) {
-            return ECLIPSE_DS_PHASE_CUTSCENE;
-        }
-        return ECLIPSE_DS_PHASE_IN_STAGE;
-    }
-    default:
-        return ECLIPSE_DS_PHASE_LOADING;
-    }
+    const TMarDirector* dir = gpMarDirector;
+    const int hasDir = dir ? 1 : 0;
+    const int dirState = dir ? (int)dir->mState : 0;
+    const int isDemo = (dir && dir->isDemoModeNow()) ? 1 : 0;
+    return eclipse_ds_classify_game_phase(app->mAppState,
+                                          app->mCurrArea.getStage(),
+                                          hasDir,
+                                          dirState,
+                                          isDemo);
 }
 
 static float readFadeAlpha(const TApplication* app) {
@@ -403,7 +384,7 @@ static float readFadeAlpha(const TApplication* app) {
 
 void eclipse_ds_game_frame(TApplication* app) {
     static bool sHudInitialized = false;
-    static bool sLoggedFirstSnapshot = false;
+    static uint8_t sLastLoggedPhase = 255;
     static bool sLoggedInStage = false;
     static uint32_t sFrameCounter = 0;
     ++sFrameCounter;
@@ -439,7 +420,7 @@ void eclipse_ds_game_frame(TApplication* app) {
     if (flags) {
         uint16_t totalShines = 0;
         for (uint16_t id = 0; id < 240; ++id) {
-            if (getShineCollected(flags, id)) {
+            if (eclipse_ds_get_shine_collected(flags, id)) {
                 raw.shineBits[id >> 5] |= (1u << (id & 31u));
                 ++totalShines;
             }
@@ -476,17 +457,7 @@ void eclipse_ds_game_frame(TApplication* app) {
         }
         raw.totalBlueCoins = totalBlue;
 
-        // Persistent progression unlock flags (verified in eclipse-symbols.md).
-        if (flags->getBool(0x10077u)) {
-            raw.unlockedCharMask |= (1u << 1);  // Luigi
-        }
-        if (flags->getBool(0x10018u) && flags->getBool(0x10041u)
-            && flags->getBool(0x10036u) && getShineCollected(flags, 135)) {
-            raw.unlockedCharMask |= (1u << 2);  // Il Piantissimo
-        }
-        if (totalShines >= 240) {
-            raw.unlockedCharMask |= (1u << 3);  // Shadow Mario
-        }
+        raw.unlockedCharMask = eclipse_ds_compute_unlocked_char_mask(flags, 0);
 
         raw.lives = (int16_t)flags->getFlag(0x20001u);
         raw.coins = flags->getFlag(0x40002u);
@@ -507,6 +478,7 @@ void eclipse_ds_game_frame(TApplication* app) {
 
     const bool stageReady = (app != 0 &&
                              app->mAppState == TApplication::APP_STATE_GAMEPLAY &&
+                             raw.stageId != ECLIPSE_DS_STAGE_TITLE &&
                              gpMarDirector != 0 &&
                              gpMarDirector->mState != TMarDirector::STATE_UNK0 &&
                              gpMarDirector->mState != TMarDirector::STATE_UNK1);
@@ -535,10 +507,30 @@ void eclipse_ds_game_frame(TApplication* app) {
             raw.secondaryNozzle = gun->mSecondNozzle;
             const s32 maxW = gun->getMaxWater();
             raw.fluddWaterRatio = maxW > 0 ? ((float)gun->mCurrentWater / (float)maxW) : 0.0f;
+            raw.abilityChargeRatio = raw.fluddWaterRatio;
+            raw.abilityCount = 0;
         } else {
             raw.currentNozzle = 255;
             raw.secondaryNozzle = 255;
-            raw.abilityChargeRatio = 1.0f;
+            if (raw.activeCharacter == 3u) {
+                // Shadow Mario: query live Eclipse portal-brush readiness pane ('s_br') in console screen.
+                bool brushReady = true;
+                TGCConsole2* console = gpMarDirector ? gpMarDirector->getConsole() : 0;
+                if (console && console->unkB0) {
+                    if (J2DPane* brushPane = console->unkB0->search('s_br')) {
+                        brushReady = brushPane->isVisible();
+                    }
+                }
+                raw.abilityChargeRatio = brushReady ? 1.0f : 0.0f;
+                raw.abilityCount = brushReady ? 1u : 0u;
+            } else if (raw.activeCharacter == 2u) {
+                // Il Piantissimo: 4-balloon throw pool available without FLUDD.
+                raw.abilityChargeRatio = 1.0f;
+                raw.abilityCount = 4u;
+            } else {
+                raw.abilityChargeRatio = 0.0f;
+                raw.abilityCount = 0u;
+            }
         }
     }
 
@@ -562,13 +554,15 @@ void eclipse_ds_game_frame(TApplication* app) {
     }
     eclipse_ds_publish_snapshot_raw(&raw);
 
-    if (!sLoggedFirstSnapshot) {
-        sLoggedFirstSnapshot = true;
-        fprintf(stderr, "[eclipse-ds] live snapshot active: phase=%u shines=%u/240 blue=%u/420 stage=%s hud=%s\n",
-                (unsigned)raw.phase, (unsigned)raw.totalShines, (unsigned)raw.totalBlueCoins,
+    if (raw.phase != sLastLoggedPhase) {
+        sLastLoggedPhase = raw.phase;
+        fprintf(stderr, "[eclipse-ds] live snapshot active: phase=%s stageId=%u shines=%u/240 blue=%u/420 stage=%s hud=%s\n",
+                eclipse_ds_phase_name(raw.phase), (unsigned)raw.stageId,
+                (unsigned)raw.totalShines, (unsigned)raw.totalBlueCoins,
                 raw.stageName[0] ? raw.stageName : "<boot>",
                 eclipse_ds_get_effective_top_hud() == 0 ? "clean" : "classic");
-    } else if (!sLoggedInStage && raw.phase == ECLIPSE_DS_PHASE_IN_STAGE) {
+    }
+    if (!sLoggedInStage && raw.phase == ECLIPSE_DS_PHASE_IN_STAGE) {
         sLoggedInStage = true;
         fprintf(stderr, "[eclipse-ds] in-stage snapshot: stage=%s ep=%u hp=%d lives=%d coins=%d shines=%u/240 blue=%u/420 hud=%s\n",
                 raw.stageName, (unsigned)raw.episodeId, (int)raw.health, (int)raw.lives,

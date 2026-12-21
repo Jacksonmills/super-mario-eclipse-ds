@@ -1,6 +1,7 @@
 #include "eclipse_ds/context_state.h"
 #include "eclipse_ds/renderer.h"
 #include "file_select_export.h"
+#include "game_state_helpers.h"
 
 #include <cmath>
 #include <cstdio>
@@ -72,6 +73,65 @@ void testPhaseRouting() {
         CHECK(r.showTabBar);
         CHECK(r.isTransitionOrCutscene);
     }
+}
+
+void testGamePhaseClassification() {
+    // Boot / logo states -> Boot
+    CHECK(eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_WAIT, 0, 0, 0, 0) == ECLIPSE_DS_PHASE_BOOT);
+    CHECK(eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_BOOT, 0, 0, 0, 0) == ECLIPSE_DS_PHASE_BOOT);
+    CHECK(eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_NLOGO, 0, 0, 0, 0) == ECLIPSE_DS_PHASE_BOOT);
+
+    // Sunshine/Eclipse Title Screen runs APP_STATE_GAMEPLAY on STAGE_TITLE (15),
+    // even while the flyover demo camera or initial setup runs!
+    CHECK(eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_GAMEPLAY,
+                                         ECLIPSE_DS_STAGE_TITLE, 1, ECLIPSE_DS_DIR_STATE_ACTIVE, 0)
+          == ECLIPSE_DS_PHASE_TITLE);
+    CHECK(eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_GAMEPLAY,
+                                         ECLIPSE_DS_STAGE_TITLE, 1, ECLIPSE_DS_DIR_STATE_ACTIVE, 1)
+          == ECLIPSE_DS_PHASE_TITLE);
+    CHECK(eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_GAMEPLAY,
+                                         ECLIPSE_DS_STAGE_TITLE, 0, ECLIPSE_DS_DIR_STATE_LOAD0, 0)
+          == ECLIPSE_DS_PHASE_TITLE);
+
+    // File Select runs APP_STATE_MENU -> FileSelect
+    CHECK(eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_MENU, 1, 0, 0, 0) == ECLIPSE_DS_PHASE_FILE_SELECT);
+
+    // Episode Select runs APP_STATE_TITLE (TSelectDir) -> EpisodeSelect (NOT Title!)
+    CHECK(eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_TITLE, 2, 0, 0, 0) == ECLIPSE_DS_PHASE_EPISODE_SELECT);
+
+    // BetterSunshineEngine first-boot / title Mod Settings (Context 10) -> Title banner (not dimmed Loading)
+    CHECK(eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_MOD_SETTINGS, 80, 0, 0, 0) == ECLIPSE_DS_PHASE_TITLE);
+
+    // Movie -> Cutscene
+    CHECK(eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_MOVIE, 1, 0, 0, 0) == ECLIPSE_DS_PHASE_CUTSCENE);
+
+    // Gameplay on normal stages (e.g. Delfino Plaza=1, Bianco=2)
+    CHECK(eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_GAMEPLAY, 1, 0, 0, 0) == ECLIPSE_DS_PHASE_LOADING);
+    CHECK(eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_GAMEPLAY, 1, 1, ECLIPSE_DS_DIR_STATE_LOAD0, 0)
+          == ECLIPSE_DS_PHASE_LOADING);
+    CHECK(eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_GAMEPLAY, 1, 1, ECLIPSE_DS_DIR_STATE_LOAD1, 0)
+          == ECLIPSE_DS_PHASE_LOADING);
+    CHECK(eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_GAMEPLAY, 2, 1, ECLIPSE_DS_DIR_STATE_PAUSE, 0)
+          == ECLIPSE_DS_PHASE_PAUSE);
+    CHECK(eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_GAMEPLAY, 2, 1, ECLIPSE_DS_DIR_STATE_ACTIVE, 1)
+          == ECLIPSE_DS_PHASE_CUTSCENE);
+    CHECK(eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_GAMEPLAY, 2, 1, ECLIPSE_DS_DIR_STATE_ACTIVE, 0)
+          == ECLIPSE_DS_PHASE_IN_STAGE);
+
+    // Verify end-to-end routing: Title -> TitleBanner, FileSelect -> FileSelectSummary,
+    // EpisodeSelect & InStage -> GameplayTabs.
+    eclipse_ds::CompanionSnapshot snap{};
+    snap.phase = static_cast<eclipse_ds::GamePhase>(
+        eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_GAMEPLAY, ECLIPSE_DS_STAGE_TITLE, 1, 4, 0));
+    CHECK(eclipse_ds::routeContextView(snap).view == eclipse_ds::ContextViewKind::TitleBanner);
+    snap.phase = static_cast<eclipse_ds::GamePhase>(
+        eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_MENU, 1, 0, 0, 0));
+    CHECK(eclipse_ds::routeContextView(snap).view == eclipse_ds::ContextViewKind::FileSelectSummary);
+    snap.phase = static_cast<eclipse_ds::GamePhase>(
+        eclipse_ds_classify_game_phase(ECLIPSE_DS_APP_STATE_TITLE, 2, 0, 0, 0));
+    CHECK(eclipse_ds::routeContextView(snap).view == eclipse_ds::ContextViewKind::GameplayTabs);
+    CHECK(std::strcmp(eclipse_ds_phase_name(ECLIPSE_DS_PHASE_TITLE), "Title") == 0);
+    CHECK(std::strcmp(eclipse_ds_phase_name(ECLIPSE_DS_PHASE_EPISODE_SELECT), "EpisodeSelect") == 0);
 }
 
 void testTitleAndFileSelectViewModels() {
@@ -653,6 +713,7 @@ void testRendererTouchRoutingAcrossContextAndGameplayViews() {
 
 int main() {
     testPhaseRouting();
+    testGamePhaseClassification();
     testTitleAndFileSelectViewModels();
     testMemoryCardThreeSlotSaveExtraction();
     testFadeAlphaAndCutsceneDimmingCurves();

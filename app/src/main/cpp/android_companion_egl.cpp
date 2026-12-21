@@ -296,7 +296,10 @@ private:
                 eglDestroyContext(eglDisplay_, eglContext_);
                 eglContext_ = EGL_NO_CONTEXT;
             }
-            eglTerminate(eglDisplay_);
+            // NEVER call eglTerminate(eglDisplay_) here: EGL_DEFAULT_DISPLAY is
+            // shared process-wide with SDL2's primary game surface. Terminating it
+            // invalidates the top-screen context on sleep/lid-close/hot-unplug.
+            eglReleaseThread();
             eglDisplay_ = EGL_NO_DISPLAY;
         } else {
             renderer_.shutdown();

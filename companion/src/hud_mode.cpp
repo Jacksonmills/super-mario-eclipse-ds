@@ -60,6 +60,58 @@ bool parseTopHudModeConfigValue(const std::string& value, TopHudMode& outMode) {
     return false;
 }
 
+const char* autoDimPresetToConfigValue(AutoDimPreset preset) {
+    switch (preset) {
+    case AutoDimPreset::Sec15:
+        return "15s";
+    case AutoDimPreset::Sec30:
+        return "30s";
+    case AutoDimPreset::Sec60:
+        return "60s";
+    case AutoDimPreset::Off:
+    default:
+        return "off";
+    }
+}
+
+bool parseAutoDimPresetConfigValue(const std::string& value, AutoDimPreset& outPreset) {
+    const std::string norm = toLower(trim(value));
+    if (norm == "off" || norm == "0" || norm == "none" || norm == "false") {
+        outPreset = AutoDimPreset::Off;
+        return true;
+    }
+    if (norm == "15s" || norm == "15") {
+        outPreset = AutoDimPreset::Sec15;
+        return true;
+    }
+    if (norm == "30s" || norm == "30") {
+        outPreset = AutoDimPreset::Sec30;
+        return true;
+    }
+    if (norm == "60s" || norm == "60") {
+        outPreset = AutoDimPreset::Sec60;
+        return true;
+    }
+    return false;
+}
+
+const char* mapOrientationToConfigValue(MapOrientation orientation) {
+    return (orientation == MapOrientation::HeadingUp) ? "heading_up" : "north_up";
+}
+
+bool parseMapOrientationConfigValue(const std::string& value, MapOrientation& outOrientation) {
+    const std::string norm = toLower(trim(value));
+    if (norm == "north_up" || norm == "northup" || norm == "north" || norm == "0") {
+        outOrientation = MapOrientation::NorthUp;
+        return true;
+    }
+    if (norm == "heading_up" || norm == "headingup" || norm == "heading" || norm == "1") {
+        outOrientation = MapOrientation::HeadingUp;
+        return true;
+    }
+    return false;
+}
+
 std::string resolveDefaultConfigPath() {
     namespace fs = std::filesystem;
 
@@ -115,6 +167,9 @@ bool HudModeController::loadFromDisk(const std::string& configPath) {
 
 bool HudModeController::loadFromDisk() {
     requestedMode_ = TopHudMode::CleanTop;
+    experimentalExactStates_ = false;
+    autoDimPreset_ = AutoDimPreset::Off;
+    mapDefaultOrientation_ = MapOrientation::NorthUp;
     if (configPath_.empty()) {
         return false;
     }
@@ -142,6 +197,27 @@ bool HudModeController::loadFromDisk() {
                 requestedMode_ = parsed;
                 parsedAny = true;
             }
+        } else if (key == "experimental_exact_states") {
+            const std::string norm = toLower(val);
+            if (norm == "1" || norm == "true" || norm == "on" || norm == "yes") {
+                experimentalExactStates_ = true;
+                parsedAny = true;
+            } else if (norm == "0" || norm == "false" || norm == "off" || norm == "no") {
+                experimentalExactStates_ = false;
+                parsedAny = true;
+            }
+        } else if (key == "auto_dim_preset") {
+            AutoDimPreset parsed = AutoDimPreset::Off;
+            if (parseAutoDimPresetConfigValue(val, parsed)) {
+                autoDimPreset_ = parsed;
+                parsedAny = true;
+            }
+        } else if (key == "map_default_orientation") {
+            MapOrientation parsed = MapOrientation::NorthUp;
+            if (parseMapOrientationConfigValue(val, parsed)) {
+                mapDefaultOrientation_ = parsed;
+                parsedAny = true;
+            }
         }
     }
     return parsedAny;
@@ -161,31 +237,54 @@ bool HudModeController::saveToDisk() const {
         }
     }
 
-    // Preserve any other companion keys that may already live in eclipse_ds.cfg.
+    // Preserve any unrelated companion keys/comments that may already live in eclipse_ds.cfg.
+    struct ManagedKey {
+        const char* key;
+        std::string line;
+        bool written;
+    };
+    ManagedKey managed[4] = {
+        {"top_hud_mode", std::string("top_hud_mode = ") + topHudModeToConfigValue(requestedMode_), false},
+        {"experimental_exact_states",
+         std::string("experimental_exact_states = ") + (experimentalExactStates_ ? "1" : "0"), false},
+        {"auto_dim_preset", std::string("auto_dim_preset = ") + autoDimPresetToConfigValue(autoDimPreset_), false},
+        {"map_default_orientation",
+         std::string("map_default_orientation = ") + mapOrientationToConfigValue(mapDefaultOrientation_), false},
+    };
+
     std::vector<std::string> lines;
-    bool replaced = false;
     {
         std::ifstream in(configPath_);
         std::string line;
         while (std::getline(in, line)) {
             const std::string trimmed = trim(line);
             const size_t eq = trimmed.find('=');
-            if (!trimmed.empty() && trimmed[0] != '#' && eq != std::string::npos &&
-                toLower(trim(trimmed.substr(0, eq))) == "top_hud_mode") {
-                if (!replaced) {
-                    lines.push_back(std::string("top_hud_mode = ") + topHudModeToConfigValue(requestedMode_));
-                    replaced = true;
+            bool handled = false;
+            if (!trimmed.empty() && trimmed[0] != '#' && eq != std::string::npos) {
+                const std::string key = toLower(trim(trimmed.substr(0, eq)));
+                for (ManagedKey& mk : managed) {
+                    if (key == mk.key) {
+                        if (!mk.written) {
+                            lines.push_back(mk.line);
+                            mk.written = true;
+                        }
+                        handled = true;
+                        break;
+                    }
                 }
-                continue;
             }
-            lines.push_back(line);
+            if (!handled) {
+                lines.push_back(line);
+            }
         }
     }
-    if (!replaced) {
-        if (lines.empty()) {
-            lines.push_back("# Super Mario Eclipse DS companion preferences");
+    if (lines.empty()) {
+        lines.push_back("# Super Mario Eclipse DS companion preferences");
+    }
+    for (const ManagedKey& mk : managed) {
+        if (!mk.written) {
+            lines.push_back(mk.line);
         }
-        lines.push_back(std::string("top_hud_mode = ") + topHudModeToConfigValue(requestedMode_));
     }
 
     const fs::path tmpPath = target.string() + ".tmp";
@@ -250,6 +349,30 @@ TopHudMode HudModeController::toggleRequestedMode(bool persist) {
 
 TopHudMode HudModeController::effectiveMode() const {
     return resolveEffectiveTopHud(requestedMode_, secondaryDisplayActive_);
+}
+
+bool HudModeController::setExperimentalExactStates(bool enabled, bool persist) {
+    experimentalExactStates_ = enabled;
+    if (persist && !configPath_.empty()) {
+        saveToDisk();
+    }
+    return true;
+}
+
+bool HudModeController::setAutoDimPreset(AutoDimPreset preset, bool persist) {
+    autoDimPreset_ = preset;
+    if (persist && !configPath_.empty()) {
+        saveToDisk();
+    }
+    return true;
+}
+
+bool HudModeController::setMapDefaultOrientation(MapOrientation orientation, bool persist) {
+    mapDefaultOrientation_ = orientation;
+    if (persist && !configPath_.empty()) {
+        saveToDisk();
+    }
+    return true;
 }
 
 bool HudModeController::applyCommand(const CompanionCommand& cmd, bool persist) {

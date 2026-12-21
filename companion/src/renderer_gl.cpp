@@ -1,4 +1,5 @@
 #include "eclipse_ds/renderer.h"
+#include "eclipse_ds/character_meta.h"
 
 #include <algorithm>
 #include <array>
@@ -723,6 +724,61 @@ struct CompanionRenderer::Impl {
         drawText(text, tx, ty, height, c);
     }
 
+    void drawNozzleOrAbilityBadge(const HudStripModel& hud, const Rect& r, Color accent) {
+        const GLuint tex = iconTex[static_cast<size_t>(hud.abilityIcon)];
+        if (tex != 0) {
+            setTexture(tex);
+            pushQuad(r.x, r.y, r.w, r.h, 0.0f, 0.0f, 1.0f, 1.0f, kTextPrimary);
+            return;
+        }
+        // Crisp dedicated geometric fallback emblem per nozzle/ability before disc archive mounts.
+        const float cx = r.x + r.w * 0.5f;
+        const float cy = r.y + r.h * 0.5f;
+        const float s = std::min(r.w, r.h);
+        fillRect(r, rgbaHex(0x0B1020, 0.90f));
+        strokeRect(r, 1.2f, accent);
+        setTexture(whiteTex);
+        if (hud.abilityIcon == DiscIconId::NozzleRocket) {
+            // Upward rocket nosecone + thruster base
+            pushTri(cx, r.y + s * 0.14f, 0, 0,
+                    cx + s * 0.28f, cy + s * 0.16f, 0, 0,
+                    cx - s * 0.28f, cy + s * 0.16f, 0, 0, accent);
+            fillRect({cx - s * 0.16f, cy + s * 0.16f, s * 0.32f, s * 0.22f}, kTextPrimary);
+        } else if (hud.abilityIcon == DiscIconId::NozzleTurbo) {
+            // Double forward speed chevrons
+            pushTri(r.x + s * 0.20f, r.y + s * 0.22f, 0, 0,
+                    cx + s * 0.06f, cy, 0, 0,
+                    r.x + s * 0.20f, r.y + s * 0.78f, 0, 0, accent);
+            pushTri(cx, r.y + s * 0.22f, 0, 0,
+                    r.x + s * 0.84f, cy, 0, 0,
+                    cx, r.y + s * 0.78f, 0, 0, kTextPrimary);
+        } else if (hud.abilityIcon == DiscIconId::NozzleHover) {
+            // Twin downward hover jets + manifold bar
+            fillRect({r.x + s * 0.18f, r.y + s * 0.22f, s * 0.64f, s * 0.18f}, accent);
+            pushTri(r.x + s * 0.22f, r.y + s * 0.44f, 0, 0,
+                    r.x + s * 0.44f, r.y + s * 0.44f, 0, 0,
+                    r.x + s * 0.33f, r.y + s * 0.84f, 0, 0, kTextPrimary);
+            pushTri(r.x + s * 0.56f, r.y + s * 0.44f, 0, 0,
+                    r.x + s * 0.78f, r.y + s * 0.44f, 0, 0,
+                    r.x + s * 0.67f, r.y + s * 0.84f, 0, 0, kTextPrimary);
+        } else if (hud.abilityIcon == DiscIconId::AbilityBalloon) {
+            // Water balloon droplet emblem
+            drawDiamond(cx, cy + s * 0.06f, s * 0.28f, accent, kTextPrimary);
+        } else if (hud.abilityIcon == DiscIconId::AbilityBrush) {
+            // Diagonal Magic Brush stroke + tip
+            pushQuadPoints(r.x + s * 0.22f, r.y + s * 0.72f, 0, 0,
+                           r.x + s * 0.66f, r.y + s * 0.20f, 0, 0,
+                           r.x + s * 0.80f, r.y + s * 0.32f, 0, 0,
+                           r.x + s * 0.36f, r.y + s * 0.84f, 0, 0, accent);
+        } else {
+            // Standard Spray nozzle stream bar
+            fillRect({r.x + s * 0.20f, cy - s * 0.12f, s * 0.42f, s * 0.24f}, accent);
+            pushTri(cx + s * 0.14f, cy - s * 0.20f, 0, 0,
+                    r.x + s * 0.84f, cy, 0, 0,
+                    cx + s * 0.14f, cy + s * 0.20f, 0, 0, kTextPrimary);
+        }
+    }
+
     void drawHudStrip(const CompanionLayout& layout, const HudStripModel& hud) {
         fillRect(layout.hudStrip, kPanelBg);
         fillRect({layout.hudStrip.x, layout.hudStrip.y + layout.hudStrip.h - 2.0f,
@@ -739,13 +795,9 @@ struct CompanionRenderer::Impl {
 
             // Top row: Character icon + lives count
             const float iconSize = std::min(box.h * 0.42f, box.w * 0.26f);
-            DiscIconId charIcon = DiscIconId::CharMario;
-            if (hud.character == CharacterId::Luigi) charIcon = DiscIconId::CharLuigi;
-            else if (hud.character == CharacterId::Piantissimo) charIcon = DiscIconId::CharPiantissimo;
-            else if (hud.character == CharacterId::ShadowMario) charIcon = DiscIconId::CharShadowMario;
-
-            drawIcon(charIcon, {box.x + pad, box.y + pad * 0.7f, iconSize, iconSize},
-                     kTextPrimary, kEclipseGold);
+            const CharacterMeta& cm = characterMeta(hud.character);
+            drawIcon(cm.icon, {box.x + pad, box.y + pad * 0.7f, iconSize, iconSize},
+                     kTextPrimary, rgbaHex(cm.accentHex, 1.0f));
             const float livesFontH = std::max(10.0f, iconSize * 0.78f);
             drawText(hud.livesText, box.x + pad + iconSize + pad * 0.6f,
                      box.y + pad * 0.7f + (iconSize - livesFontH) * 0.5f,
@@ -767,24 +819,32 @@ struct CompanionRenderer::Impl {
             }
         }
 
-        // --- Cluster 2: FLUDD / Character Ability Tank & Active Nozzle ---
+        // --- Cluster 2: FLUDD / Character Ability Tank & Active Nozzle Icon ---
         {
             const Rect& box = layout.hudAbility;
             fillRect(box, kPanelCard);
             strokeRect(box, border, kPanelBorder);
 
-            const float titleH = std::max(10.0f, box.h * 0.22f);
+            const float iconSz = std::min(box.h * 0.42f, box.w * 0.24f);
+            const float titleH = std::max(9.5f, box.h * 0.22f);
             Color accent = kFluddCyan;
             if (hud.character == CharacterId::ShadowMario && !hud.usingFludd) accent = kShadowPurple;
+            else if (hud.character == CharacterId::Piantissimo && !hud.usingFludd) accent = kFluddCyan;
             else if (hud.nozzle == NozzleKind::Rocket) accent = kRedCoinTint;
             else if (hud.nozzle == NozzleKind::Turbo) accent = kEclipseAmber;
+            else if (hud.nozzle == NozzleKind::Yoshi) accent = kHealthGreen;
 
-            drawText(hud.abilityLabel, box.x + pad, box.y + pad * 0.8f, titleH, accent);
+            const Rect badgeR{box.x + pad, box.y + pad * 0.65f, iconSz, iconSz};
+            drawNozzleOrAbilityBadge(hud, badgeR, accent);
+
+            const float labelX = badgeR.x + badgeR.w + pad * 0.55f;
+            const float labelY = badgeR.y + (badgeR.h - titleH) * 0.5f;
+            drawText(hud.abilityLabel, labelX, labelY, titleH, accent);
 
             // Water / Ability tank gauge
             const float tankX = box.x + pad;
             const float tankW = std::max(8.0f, box.w - 2.0f * pad);
-            const float tankH = std::max(10.0f, box.h * 0.30f);
+            const float tankH = std::max(10.0f, box.h * 0.28f);
             const float tankY = box.y + box.h - pad - tankH;
             fillRect({tankX, tankY, tankW, tankH}, kTrackBg);
             fillRect({tankX + 1.0f, tankY + 1.0f,
@@ -794,10 +854,16 @@ struct CompanionRenderer::Impl {
             strokeRect({tankX, tankY, tankW, tankH}, 1.0f, kPanelBorder);
 
             char pctBuf[16];
-            std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", static_cast<int>(hud.abilityRatio * 100.0f + 0.5f));
+            if (!hud.usingFludd && hud.character == CharacterId::ShadowMario) {
+                std::snprintf(pctBuf, sizeof(pctBuf), "%s", hud.abilityRatio >= 0.5f ? "RDY" : "CD");
+            } else if (!hud.usingFludd && hud.character == CharacterId::Piantissimo && hud.abilityCount > 0) {
+                std::snprintf(pctBuf, sizeof(pctBuf), "x%u", static_cast<unsigned>(hud.abilityCount));
+            } else {
+                std::snprintf(pctBuf, sizeof(pctBuf), "%d%%", static_cast<int>(hud.abilityRatio * 100.0f + 0.5f));
+            }
             const float pctH = std::max(9.0f, titleH * 0.85f);
             const float pctW = measureTextWidth(pctBuf, pctH);
-            drawText(pctBuf, box.x + box.w - pad - pctW, box.y + pad * 0.8f, pctH, kTextMuted);
+            drawText(pctBuf, box.x + box.w - pad - pctW, labelY, pctH, kTextMuted);
         }
 
         // --- Cluster 3: Yellow Coins + Active Red Coins ---
@@ -816,8 +882,12 @@ struct CompanionRenderer::Impl {
 
             if (hud.showRedCoins) {
                 const float row2Y = box.y + box.h - pad * 0.7f - iconSize;
-                drawIcon(DiscIconId::Coin, {box.x + pad, row2Y, iconSize, iconSize},
-                         kRedCoinTint, kRedCoinTint);
+                const DiscIconId redIcon = (iconTex[static_cast<size_t>(DiscIconId::RedCoin)] != 0)
+                    ? DiscIconId::RedCoin
+                    : DiscIconId::Coin;
+                const Color redTint = (redIcon == DiscIconId::RedCoin) ? kTextPrimary : kRedCoinTint;
+                drawIcon(redIcon, {box.x + pad, row2Y, iconSize, iconSize},
+                         redTint, kRedCoinTint);
                 drawText(hud.redCoinsText, box.x + pad + iconSize + pad * 0.5f,
                          row2Y + (iconSize - textH) * 0.5f, textH, kRedCoinTint);
             } else {
@@ -1174,17 +1244,116 @@ struct CompanionRenderer::Impl {
                  trackerTab.isDragging() ? kEclipseGold : kPanelBorder);
     }
 
+    void drawStatusToast(const Rect& card, float uiScale, const QuickDeckController& deck) {
+        const float alpha = deck.statusToastAlpha();
+        if (alpha <= 0.01f || deck.statusMessage().empty()) {
+            return;
+        }
+        const float fontH = std::max(10.0f, 12.5f * uiScale);
+        const float padX = std::max(10.0f, 14.0f * uiScale);
+        const float toastH = std::max(24.0f, fontH * 2.0f);
+        const float textW = measureTextWidth(deck.statusMessage(), fontH);
+        const float toastW = std::min(card.w - 16.0f * uiScale, std::max(120.0f, textW + 2.0f * padX));
+        const Rect toast{
+            card.x + (card.w - toastW) * 0.5f,
+            card.y + card.h - toastH - std::max(8.0f, 10.0f * uiScale),
+            toastW,
+            toastH,
+        };
+        fillRect(toast, rgbaHex(0x0B1022, 0.94f * alpha));
+        strokeRect(toast, std::max(1.2f, 1.6f * uiScale), rgbaHex(0x36D7FF, 0.95f * alpha));
+        drawTextCentered(deck.statusMessage(), toast, fontH, rgbaHex(0xF1F5FF, alpha));
+    }
+
+    void drawSettingsOverlay(const CompanionLayout& layout,
+                             const Rect& card,
+                             const CompanionSnapshot& snap,
+                             const QuickDeckController& deck,
+                             AutoDimPreset dimPreset,
+                             MapOrientation mapOrientation) {
+        const float uiScale = layout.uiScale;
+        const float border = std::max(1.2f, 1.6f * uiScale);
+        const SettingsOverlayLayout sl = deck.computeSettingsLayout(card, uiScale);
+
+        fillRect(sl.card, rgbaHex(0x0D1324, 0.98f));
+        strokeRect(sl.card, std::max(1.5f, 2.0f * uiScale), kEclipseGold);
+
+        // Header Bar + Close Button
+        fillRect(sl.headerBar, kPanelCard);
+        strokeRect(sl.headerBar, border, kPanelBorder);
+        const float hdrFont = std::max(11.0f, sl.headerBar.h * 0.42f);
+        drawText("COMPANION SETTINGS",
+                 sl.headerBar.x + std::max(8.0f, 10.0f * uiScale),
+                 sl.headerBar.y + (sl.headerBar.h - hdrFont) * 0.5f,
+                 hdrFont, kEclipseGold);
+
+        const float btnFont = std::max(9.5f, sl.closeButton.h * 0.42f);
+        fillRect(sl.closeButton, kTabActiveBg);
+        strokeRect(sl.closeButton, border, kFluddCyan);
+        drawTextCentered("CLOSE", sl.closeButton, btnFont, kFluddCyan);
+
+        auto drawSettingRow = [&](const Rect& r, const char* label, const char* value, bool active, Color accent) {
+            fillRect(r, active ? kTabActiveBg : kPanelCard);
+            strokeRect(r, border, active ? accent : kPanelBorder);
+            const float pad = std::max(8.0f, 10.0f * uiScale);
+            const float rowFont = std::max(10.0f, r.h * 0.36f);
+            drawText(label, r.x + pad, r.y + (r.h - rowFont) * 0.5f, rowFont, kTextPrimary);
+            const float valW = measureTextWidth(value, rowFont);
+            drawText(value, r.x + r.w - pad - valW, r.y + (r.h - rowFont) * 0.5f, rowFont, accent);
+        };
+
+        const bool isClean = (snap.effectiveTopHud == TopHudMode::CleanTop);
+        drawSettingRow(sl.hudModeButton, "TOP HUD MODE",
+                       isClean ? "CLEAN TOP (WII U)" : "CLASSIC TOP (3DS)",
+                       isClean, isClean ? kFluddCyan : kEclipseAmber);
+
+        const bool dimOn = (dimPreset != AutoDimPreset::Off);
+        drawSettingRow(sl.autoDimButton, "AUTO-DIM TIMER", autoDimPresetLabel(dimPreset),
+                       dimOn, dimOn ? kFluddCyan : kTextMuted);
+
+        const bool headUp = (mapOrientation == MapOrientation::HeadingUp);
+        drawSettingRow(sl.mapRotationButton, "MAP DEFAULT ROTATION",
+                       headUp ? "HEADING-UP" : "NORTH-UP",
+                       headUp, headUp ? kEclipseAmber : kFluddCyan);
+
+        const bool expOn = deck.isExperimentalExactStatesEnabled();
+        drawSettingRow(sl.experimentalExactButton, "EXPERIMENTAL EXACT SAVE STATES",
+                       expOn ? "ENABLED [EXP]" : "OFF (PORTABLE ONLY)",
+                       expOn, expOn ? kRedCoinTint : kTextMuted);
+
+        // Prominent warning banner explaining risks of full-RAM Exact Save States
+        fillRect(sl.experimentalWarningBanner, expOn ? rgbaHex(0x3D1A22, 0.96f) : rgbaHex(0x281D12, 0.94f));
+        strokeRect(sl.experimentalWarningBanner, border, expOn ? kRedCoinTint : kEclipseAmber);
+        const float warnFont = std::max(8.5f, sl.experimentalWarningBanner.h * 0.24f);
+        const Rect warnTop{sl.experimentalWarningBanner.x, sl.experimentalWarningBanner.y + sl.experimentalWarningBanner.h * 0.14f,
+                           sl.experimentalWarningBanner.w, sl.experimentalWarningBanner.h * 0.36f};
+        const Rect warnBot{sl.experimentalWarningBanner.x, sl.experimentalWarningBanner.y + sl.experimentalWarningBanner.h * 0.52f,
+                           sl.experimentalWarningBanner.w, sl.experimentalWarningBanner.h * 0.36f};
+        drawTextCentered("WARNING: FULL-RAM EXACT STATES ARE EXPERIMENTAL ON ECLIPSE",
+                         warnTop, warnFont, expOn ? kRedCoinTint : kEclipseAmber);
+        drawTextCentered("MAY CAUSE AUDIO GLITCHES OR CRASHES - PORTABLE STATES RECOMMENDED",
+                         warnBot, std::max(7.5f, warnFont * 0.88f), kTextMuted);
+
+        drawStatusToast(card, uiScale, deck);
+    }
+
     void drawQuickDeckTab(const CompanionLayout& layout,
                           const Rect& card,
                           const CompanionSnapshot& snap,
                           const QuickDeckController& deck,
                           AutoDimPreset dimPreset,
+                          MapOrientation mapOrientation,
                           const QuickDeckSlotStore& slots) {
+        if (deck.isSettingsOpen()) {
+            drawSettingsOverlay(layout, card, snap, deck, dimPreset, mapOrientation);
+            return;
+        }
+
         const float uiScale = layout.uiScale;
         const float border = std::max(1.0f, 1.5f * uiScale);
         const QuickDeckLayout ql = deck.computeLayout(card, uiScale);
 
-        // --- Row 1: Top HUD Mode | Auto-Dim | Port Settings ---
+        // --- Row 1: Top HUD Mode | Auto-Dim | Settings ---
         {
             const bool isClean = (snap.effectiveTopHud == TopHudMode::CleanTop);
             fillRect(ql.hudModeButton, isClean ? kTabActiveBg : kPanelCard);
@@ -1236,25 +1405,37 @@ struct CompanionRenderer::Impl {
             drawTextCentered("RETURN TO PLAZA", ql.returnHubButton, r2Font, kFluddCyan);
         }
 
-        // --- Row 3: Unlocked Character Switcher ---
-        {
+        // --- Row 3: Unlocked Character Switcher (or inline stage-reload confirmation) ---
+        if (deck.isCharSwapConfirmPending()) {
+            const Rect& banner = ql.charSwapConfirmBanner;
+            const CharacterMeta& targetMeta = characterMeta(deck.pendingSwapCharacter());
+            const Color accent = rgbaHex(targetMeta.accentHex, 1.0f);
+            fillRect(banner, rgbaHex(0x261B36, 0.98f));
+            strokeRect(banner, std::max(1.5f, 2.0f * uiScale), accent);
+
+            const float pad = std::max(6.0f, 8.0f * uiScale);
+            const float msgH = std::max(9.5f, banner.h * 0.34f);
+            const std::string prompt = std::string("RELOAD STAGE AS ") + targetMeta.shortLabel + "?";
+            drawText(prompt,
+                     banner.x + pad,
+                     banner.y + (banner.h - msgH) * 0.5f,
+                     msgH, kEclipseGold);
+
+            const float btnFont = std::max(9.0f, ql.charSwapConfirmYesButton.h * 0.40f);
+            fillRect(ql.charSwapConfirmYesButton, rgbaHex(0x1C3B56, 1.0f));
+            strokeRect(ql.charSwapConfirmYesButton, border, accent);
+            drawTextCentered("CONFIRM", ql.charSwapConfirmYesButton, btnFont, kTextPrimary);
+
+            fillRect(ql.charSwapConfirmCancelButton, kPanelCard);
+            strokeRect(ql.charSwapConfirmCancelButton, border, kPanelBorder);
+            drawTextCentered("CANCEL", ql.charSwapConfirmCancelButton, btnFont, kTextMuted);
+        } else {
             const auto chars = buildQuickDeckCharacters(snap);
-            static constexpr DiscIconId kCharIcons[kQuickDeckCharacterCount] = {
-                DiscIconId::CharMario,
-                DiscIconId::CharLuigi,
-                DiscIconId::CharPiantissimo,
-                DiscIconId::CharShadowMario,
-            };
-            static constexpr Color kCharAccents[kQuickDeckCharacterCount] = {
-                rgbaHex(0xEB4D4B, 1.0f),
-                kHealthGreen,
-                kEclipseAmber,
-                kShadowPurple,
-            };
             for (int i = 0; i < kQuickDeckCharacterCount; ++i) {
                 const Rect& box = ql.characterButtons[static_cast<size_t>(i)];
                 const auto& entry = chars[static_cast<size_t>(i)];
-                const Color accent = kCharAccents[i];
+                const CharacterMeta& cm = characterMeta(entry.id);
+                const Color accent = rgbaHex(cm.accentHex, 1.0f);
                 const Color bg = !entry.unlocked ? rgbaHex(0x0B0F1D, 0.90f)
                                : entry.active    ? kTabActiveBg
                                                  : kPanelCard;
@@ -1268,7 +1449,7 @@ struct CompanionRenderer::Impl {
                 const float iconSz = std::min(box.h * 0.64f, box.w * 0.28f);
                 const Rect iconR{box.x + pad, box.y + (box.h - iconSz) * 0.5f, iconSz, iconSz};
                 const Color tint = entry.unlocked ? kTextPrimary : rgbaHex(0x556080, 0.35f);
-                drawIcon(kCharIcons[i], iconR, tint, entry.unlocked ? accent : rgbaHex(0x36405C, 0.5f));
+                drawIcon(cm.icon, iconR, tint, entry.unlocked ? accent : rgbaHex(0x36405C, 0.5f));
 
                 const Rect textBox{
                     iconR.x + iconR.w + pad * 0.5f,
@@ -1337,7 +1518,7 @@ struct CompanionRenderer::Impl {
             drawTextCentered("LOAD", sl.loadButton, btnFont,
                              occupied ? kFluddCyan : rgbaHex(0x52618A, 0.65f));
 
-            // Experimental Exact Save/Load buttons ONLY when explicitly opted in
+            // Experimental Exact Save/Load buttons ONLY when explicitly opted in via Settings
             if (deck.isExperimentalExactStatesEnabled() && sl.exactSaveButton.w > 0.0f) {
                 const float exFont = std::max(7.5f, sl.exactSaveButton.h * 0.42f);
                 fillRect(sl.exactSaveButton, rgbaHex(0x3A2116, 0.96f));
@@ -1352,24 +1533,16 @@ struct CompanionRenderer::Impl {
             }
         }
 
-        // --- Row 5: Experimental Full-RAM Exact Save States Opt-In Gate ---
-        {
-            const bool expOn = deck.isExperimentalExactStatesEnabled();
-            const float rowFont = std::max(8.5f, ql.experimentalToggleButton.h * 0.36f);
-            fillRect(ql.experimentalToggleButton, expOn ? rgbaHex(0x3A1D24, 0.98f) : kPanelCard);
-            strokeRect(ql.experimentalToggleButton, border, expOn ? kRedCoinTint : kPanelBorder);
-            drawTextCentered(expOn ? "EXACT: ON [EXP]" : "EXPERIMENTAL EXACT STATES: OFF",
-                             ql.experimentalToggleButton, rowFont,
-                             expOn ? kRedCoinTint : kTextMuted);
-
-            if (expOn && ql.experimentalWarningBanner.w > 0.0f) {
-                fillRect(ql.experimentalWarningBanner, rgbaHex(0x382311, 0.96f));
-                strokeRect(ql.experimentalWarningBanner, border, kEclipseAmber);
-                drawTextCentered("WARNING: EXPERIMENTAL FULL-RAM STATES MAY CRASH",
-                                 ql.experimentalWarningBanner,
-                                 std::max(7.5f, rowFont * 0.88f), kEclipseAmber);
-            }
+        // Compact warning strip ONLY when Experimental Exact Save States are enabled in Settings
+        if (deck.isExperimentalExactStatesEnabled() && ql.experimentalWarningBanner.w > 0.0f) {
+            const float rowFont = std::max(8.0f, ql.experimentalWarningBanner.h * 0.36f);
+            fillRect(ql.experimentalWarningBanner, rgbaHex(0x382311, 0.96f));
+            strokeRect(ql.experimentalWarningBanner, border, kEclipseAmber);
+            drawTextCentered("EXPERIMENTAL EXACT STATES ACTIVE (DISABLE IN SETTINGS)",
+                             ql.experimentalWarningBanner, rowFont, kEclipseAmber);
         }
+
+        drawStatusToast(card, uiScale, deck);
     }
 
     void drawContentPane(const CompanionLayout& layout,
@@ -1438,7 +1611,7 @@ struct CompanionRenderer::Impl {
             return;
         }
         if (activeTab == CompanionTab::QuickDeck) {
-            drawQuickDeckTab(layout, card, snap, quickDeck, dimPreset, slots);
+            drawQuickDeckTab(layout, card, snap, quickDeck, dimPreset, mapCam.orientation, slots);
             return;
         }
 
@@ -1737,6 +1910,20 @@ bool CompanionRenderer::isInitialized() const {
 }
 
 void CompanionRenderer::syncSnapshotState(const CompanionSnapshot& snapshot, float dtSeconds) {
+    if (!hasSyncedPersistedSettings_) {
+        hasSyncedPersistedSettings_ = true;
+        const HudModeController& cfg = globalHudModeController();
+        if (!cfg.configPath().empty()) {
+            if (powerCtrl_.autoDimPreset() == AutoDimPreset::Off &&
+                cfg.autoDimPreset() != AutoDimPreset::Off) {
+                powerCtrl_.setAutoDimPreset(cfg.autoDimPreset());
+            }
+            mapCamera_.orientation = cfg.mapDefaultOrientation();
+            if (cfg.experimentalExactStates() != quickDeck_.isExperimentalExactStatesEnabled()) {
+                quickDeck_.setExperimentalExactStates(cfg.experimentalExactStates(), nullptr, nullptr);
+            }
+        }
+    }
     hasSyncedSnapshot_ = true;
     lastRoute_ = routeContextView(snapshot);
     if (uiState_.oledOff != powerCtrl_.isOledOff()) {
@@ -1745,6 +1932,7 @@ void CompanionRenderer::syncSnapshotState(const CompanionSnapshot& snapshot, flo
     powerCtrl_.update(snapshot, dtSeconds);
     uiState_.oledOff = powerCtrl_.isOledOff();
     quickDeck_.syncSnapshot(snapshot);
+    quickDeck_.tick(dtSeconds);
 }
 
 void CompanionRenderer::render(int width, int height,
@@ -1870,7 +2058,7 @@ bool CompanionRenderer::onTap(int width, int height, float x, float y, Companion
     const CompanionTab prevTab = uiState_.activeTab;
     if (!hitOledOff && uiState_.handleTap(layout, x, y)) {
         if (prevTab == CompanionTab::QuickDeck && uiState_.activeTab != CompanionTab::QuickDeck) {
-            quickDeck_.cancelHubConfirm();
+            quickDeck_.cancelPendingModals();
         }
         if (uiState_.activeTab == CompanionTab::Tracker && prevTab != CompanionTab::Tracker) {
             const Rect card = computeContentCard(layout);
@@ -1881,7 +2069,8 @@ bool CompanionRenderer::onTap(int width, int height, float x, float y, Companion
     if (!hitOledOff && uiState_.activeTab == CompanionTab::QuickDeck) {
         const Rect card = computeContentCard(layout);
         const CompanionSnapshot snap = bridge.readSnapshot();
-        if (quickDeck_.onTap(card, layout.uiScale, x, y, snap, bridge, powerCtrl_, globalQuickDeckSlots())) {
+        if (quickDeck_.onTap(card, layout.uiScale, x, y, snap, bridge, powerCtrl_,
+                             globalQuickDeckSlots(), &mapCamera_, &globalHudModeController())) {
             return true;
         }
     }
