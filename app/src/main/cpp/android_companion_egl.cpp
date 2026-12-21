@@ -114,7 +114,7 @@ public:
             destroySurfaceRequested_ = true;
             cv_.notify_all();
             cv_.wait(lock, [this]() {
-                return !hasActiveSurface_ && !destroySurfaceRequested_;
+                return !threadRunning_ || (!hasActiveSurface_ && !destroySurfaceRequested_);
             });
         }
         if (pendingWindow_) {
@@ -162,7 +162,7 @@ public:
         destroySurfaceRequested_ = true;
         cv_.notify_all();
         cv_.wait(lock, [this]() {
-            return !hasActiveSurface_ && !destroySurfaceRequested_;
+            return !threadRunning_ || (!hasActiveSurface_ && !destroySurfaceRequested_);
         });
     }
 
@@ -348,20 +348,27 @@ private:
                 tapTracker_.primaryPointerId = tf.ids[idx];
                 tapTracker_.downX = tf.xs[idx];
                 tapTracker_.downY = tf.ys[idx];
+                renderer_.onPointerDown(w, h, tf.xs[idx], tf.ys[idx], bridge);
                 break;
 
             case kActionPointerDown:
                 tapTracker_.multiTouchSeen = true;
+                renderer_.onPointerUp();
                 break;
 
             case kActionMove:
-                if (tapTracker_.active && !tapTracker_.movedBeyondSlop) {
+                if (tapTracker_.active) {
                     for (int i = 0; i < tf.pointerCount; ++i) {
                         if (tf.ids[i] == tapTracker_.primaryPointerId) {
-                            const float dx = tf.xs[i] - tapTracker_.downX;
-                            const float dy = tf.ys[i] - tapTracker_.downY;
-                            if (std::hypot(dx, dy) > kTapSlopPx) {
-                                tapTracker_.movedBeyondSlop = true;
+                            if (!tapTracker_.movedBeyondSlop) {
+                                const float dx = tf.xs[i] - tapTracker_.downX;
+                                const float dy = tf.ys[i] - tapTracker_.downY;
+                                if (std::hypot(dx, dy) > kTapSlopPx) {
+                                    tapTracker_.movedBeyondSlop = true;
+                                }
+                            }
+                            if (!tapTracker_.multiTouchSeen) {
+                                renderer_.onPointerMove(w, h, tf.xs[i], tf.ys[i], bridge);
                             }
                             break;
                         }
@@ -374,6 +381,7 @@ private:
                 break;
 
             case kActionUp:
+                renderer_.onPointerUp();
                 if (tapTracker_.active && !tapTracker_.movedBeyondSlop && !tapTracker_.multiTouchSeen) {
                     renderer_.onTap(w, h, tf.xs[idx], tf.ys[idx], bridge);
                 }
@@ -381,6 +389,7 @@ private:
                 break;
 
             case kActionCancel:
+                renderer_.onPointerUp();
                 tapTracker_.reset();
                 break;
 
@@ -405,6 +414,7 @@ private:
                     destroySurfaceRequested_ = false;
                     cv_.notify_all();
                     if (shutdownRequested_) {
+                        eglReleaseThread();
                         threadRunning_ = false;
                         cv_.notify_all();
                         return;

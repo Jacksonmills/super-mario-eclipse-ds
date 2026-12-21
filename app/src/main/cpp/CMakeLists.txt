@@ -32,3 +32,7 @@ target_link_options(eclipse_ds_companion PRIVATE
 
 # Build the staged sms-port targets (sms, smsbootstrap, SDL2, sms_abi_check, gx_selftest).
 add_subdirectory("${SMS_PORT_ROOT}" "${CMAKE_BINARY_DIR}/sms_port")
+
+if(TARGET gx_selftest)
+  target_link_libraries(gx_selftest PRIVATE eclipse_ds_companion)
+endif()
