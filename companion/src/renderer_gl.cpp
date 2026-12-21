@@ -267,6 +267,9 @@ struct CompanionRenderer::Impl {
     GLuint whiteTex = 0;
 
     std::array<GLuint, static_cast<size_t>(DiscIconId::Count)> iconTex{};
+    std::array<GLuint, kQuickDeckSaveSlots> slotThumbTex{};
+    std::array<bool, kQuickDeckSaveSlots> slotHasThumb{};
+    uint64_t uploadedSlotGen = 0;
     GLuint fontTex = 0;
     DiscFontAtlas fontMetrics{};
     bool hasFont = false;
@@ -325,6 +328,28 @@ struct CompanionRenderer::Impl {
             hasFont = true;
         }
         uploadedAssetGen = gen;
+    }
+
+    void syncSlotThumbnails(const QuickDeckSlotStore& slots) {
+        const uint64_t gen = slots.generation();
+        if (gen == uploadedSlotGen) {
+            return;
+        }
+        for (int i = 0; i < kQuickDeckSaveSlots; ++i) {
+            QuickDeckSlotInfo info;
+            const bool occupied = slots.getSlot(i, info);
+            if (occupied && info.thumbnail.valid()) {
+                slotThumbTex[static_cast<size_t>(i)] = uploadRgbaTexture(
+                    slotThumbTex[static_cast<size_t>(i)],
+                    info.thumbnail.width,
+                    info.thumbnail.height,
+                    info.thumbnail.rgba.data());
+                slotHasThumb[static_cast<size_t>(i)] = true;
+            } else {
+                slotHasThumb[static_cast<size_t>(i)] = false;
+            }
+        }
+        uploadedSlotGen = gen;
     }
 
     void flush() {
@@ -915,12 +940,213 @@ struct CompanionRenderer::Impl {
                  trackerTab.isDragging() ? kEclipseGold : kPanelBorder);
     }
 
+    void drawQuickDeckTab(const CompanionLayout& layout,
+                          const Rect& card,
+                          const CompanionSnapshot& snap,
+                          const QuickDeckController& deck,
+                          AutoDimPreset dimPreset,
+                          const QuickDeckSlotStore& slots) {
+        const float uiScale = layout.uiScale;
+        const float border = std::max(1.0f, 1.5f * uiScale);
+        const QuickDeckLayout ql = deck.computeLayout(card, uiScale);
+
+        // --- Row 1: Top HUD Mode | Auto-Dim | Port Settings ---
+        {
+            const bool isClean = (snap.effectiveTopHud == TopHudMode::CleanTop);
+            fillRect(ql.hudModeButton, isClean ? kTabActiveBg : kPanelCard);
+            strokeRect(ql.hudModeButton, border, isClean ? kFluddCyan : kEclipseAmber);
+            const float r1Font = std::max(9.0f, ql.hudModeButton.h * 0.34f);
+            drawTextCentered(isClean ? "HUD: CLEAN TOP" : "HUD: CLASSIC TOP",
+                             ql.hudModeButton, r1Font, isClean ? kFluddCyan : kEclipseAmber);
+
+            const bool dimOn = (dimPreset != AutoDimPreset::Off);
+            fillRect(ql.autoDimButton, dimOn ? kTabActiveBg : kPanelCard);
+            strokeRect(ql.autoDimButton, border, dimOn ? kFluddCyan : kPanelBorder);
+            drawTextCentered(autoDimPresetLabel(dimPreset),
+                             ql.autoDimButton, r1Font, dimOn ? kFluddCyan : kTextMuted);
+
+            fillRect(ql.portSettingsButton, kPanelCard);
+            strokeRect(ql.portSettingsButton, border, kEclipseGold);
+            drawTextCentered("SETTINGS", ql.portSettingsButton, r1Font, kTextPrimary);
+        }
+
+        // --- Row 2: Reset Area | Return to Delfino Plaza (or inline Confirm / Cancel) ---
+        if (deck.isHubConfirmPending()) {
+            const Rect& banner = ql.hubConfirmBanner;
+            fillRect(banner, rgbaHex(0x2D1622, 0.98f));
+            strokeRect(banner, std::max(1.5f, 2.0f * uiScale), kRedCoinTint);
+
+            const float pad = std::max(6.0f, 8.0f * uiScale);
+            const float msgH = std::max(9.5f, banner.h * 0.34f);
+            drawText("EXIT TO DELFINO PLAZA?",
+                     banner.x + pad,
+                     banner.y + (banner.h - msgH) * 0.5f,
+                     msgH, kEclipseGold);
+
+            const float btnFont = std::max(9.0f, ql.hubConfirmYesButton.h * 0.40f);
+            fillRect(ql.hubConfirmYesButton, rgbaHex(0x9E2632, 1.0f));
+            strokeRect(ql.hubConfirmYesButton, border, kRedCoinTint);
+            drawTextCentered("CONFIRM", ql.hubConfirmYesButton, btnFont, kTextPrimary);
+
+            fillRect(ql.hubConfirmCancelButton, kPanelCard);
+            strokeRect(ql.hubConfirmCancelButton, border, kPanelBorder);
+            drawTextCentered("CANCEL", ql.hubConfirmCancelButton, btnFont, kTextMuted);
+        } else {
+            const float r2Font = std::max(10.0f, ql.resetAreaButton.h * 0.34f);
+            fillRect(ql.resetAreaButton, kPanelCard);
+            strokeRect(ql.resetAreaButton, border, kEclipseAmber);
+            drawTextCentered("RESET AREA", ql.resetAreaButton, r2Font, kEclipseAmber);
+
+            fillRect(ql.returnHubButton, kPanelCard);
+            strokeRect(ql.returnHubButton, border, kFluddCyan);
+            drawTextCentered("RETURN TO PLAZA", ql.returnHubButton, r2Font, kFluddCyan);
+        }
+
+        // --- Row 3: Unlocked Character Switcher ---
+        {
+            const auto chars = buildQuickDeckCharacters(snap);
+            static constexpr DiscIconId kCharIcons[kQuickDeckCharacterCount] = {
+                DiscIconId::CharMario,
+                DiscIconId::CharLuigi,
+                DiscIconId::CharPiantissimo,
+                DiscIconId::CharShadowMario,
+            };
+            static constexpr Color kCharAccents[kQuickDeckCharacterCount] = {
+                rgbaHex(0xEB4D4B, 1.0f),
+                kHealthGreen,
+                kEclipseAmber,
+                kShadowPurple,
+            };
+            for (int i = 0; i < kQuickDeckCharacterCount; ++i) {
+                const Rect& box = ql.characterButtons[static_cast<size_t>(i)];
+                const auto& entry = chars[static_cast<size_t>(i)];
+                const Color accent = kCharAccents[i];
+                const Color bg = !entry.unlocked ? rgbaHex(0x0B0F1D, 0.90f)
+                               : entry.active    ? kTabActiveBg
+                                                 : kPanelCard;
+                const Color brd = !entry.unlocked ? rgbaHex(0x1F2740, 0.85f)
+                                : entry.active    ? accent
+                                                  : kPanelBorder;
+                fillRect(box, bg);
+                strokeRect(box, entry.active ? std::max(1.5f, 2.0f * uiScale) : border, brd);
+
+                const float pad = std::max(4.0f, 5.0f * uiScale);
+                const float iconSz = std::min(box.h * 0.64f, box.w * 0.28f);
+                const Rect iconR{box.x + pad, box.y + (box.h - iconSz) * 0.5f, iconSz, iconSz};
+                const Color tint = entry.unlocked ? kTextPrimary : rgbaHex(0x556080, 0.35f);
+                drawIcon(kCharIcons[i], iconR, tint, entry.unlocked ? accent : rgbaHex(0x36405C, 0.5f));
+
+                const Rect textBox{
+                    iconR.x + iconR.w + pad * 0.5f,
+                    box.y,
+                    std::max(8.0f, box.w - iconR.w - pad * 2.0f),
+                    box.h,
+                };
+                const float labelH = std::max(8.5f, box.h * 0.30f);
+                drawTextCentered(entry.unlocked ? entry.shortLabel : "LOCKED",
+                                 textBox, labelH,
+                                 !entry.unlocked ? rgbaHex(0x5E6C8F, 0.78f)
+                                 : entry.active  ? accent
+                                                 : kTextPrimary);
+            }
+        }
+
+        // --- Row 4: 3 Portable Save State Slots (with live screenshot thumbnails) ---
+        for (int i = 0; i < kQuickDeckSaveSlots; ++i) {
+            const QuickDeckSlotLayout& sl = ql.slots[static_cast<size_t>(i)];
+            QuickDeckSlotInfo info;
+            const bool occupied = slots.getSlot(i, info);
+
+            fillRect(sl.card, kPanelCard);
+            strokeRect(sl.card, border, occupied ? kEclipseGold : kPanelBorder);
+
+            // Live screenshot thumbnail or clean empty frame
+            fillRect(sl.thumbnailRect, kTrackBg);
+            if (occupied && slotHasThumb[static_cast<size_t>(i)] && slotThumbTex[static_cast<size_t>(i)] != 0) {
+                setTexture(slotThumbTex[static_cast<size_t>(i)]);
+                pushQuad(sl.thumbnailRect.x + 1.0f, sl.thumbnailRect.y + 1.0f,
+                         std::max(1.0f, sl.thumbnailRect.w - 2.0f),
+                         std::max(1.0f, sl.thumbnailRect.h - 2.0f),
+                         0.0f, 0.0f, 1.0f, 1.0f, kTextPrimary);
+            } else {
+                char slotLbl[24];
+                std::snprintf(slotLbl, sizeof(slotLbl), occupied ? "SLOT %d" : "SLOT %d EMPTY", i + 1);
+                drawTextCentered(slotLbl, sl.thumbnailRect,
+                                 std::max(8.5f, sl.thumbnailRect.h * 0.22f),
+                                 occupied ? kEclipseGold : kTextMuted);
+            }
+            strokeRect(sl.thumbnailRect, 1.0f, kPanelBorder);
+
+            // Stage + timestamp metadata
+            const float metaH = std::max(8.0f, sl.metaRect.h * 0.42f);
+            if (occupied) {
+                const std::string title = !info.stageName.empty()
+                    ? info.stageName
+                    : ("STAGE " + std::to_string(info.stageId));
+                drawText(title, sl.metaRect.x, sl.metaRect.y, metaH, kTextPrimary);
+                if (!info.timestampText.empty()) {
+                    drawText(info.timestampText, sl.metaRect.x,
+                             sl.metaRect.y + metaH + 1.0f, metaH * 0.85f, kTextMuted);
+                }
+            } else {
+                drawText("PORTABLE SLOT", sl.metaRect.x, sl.metaRect.y, metaH, kTextMuted);
+            }
+
+            // Portable Save & Load buttons
+            const float btnFont = std::max(8.5f, sl.saveButton.h * 0.42f);
+            fillRect(sl.saveButton, kTabActiveBg);
+            strokeRect(sl.saveButton, 1.0f, kEclipseGold);
+            drawTextCentered("SAVE", sl.saveButton, btnFont, kEclipseGold);
+
+            fillRect(sl.loadButton, occupied ? rgbaHex(0x163042, 1.0f) : kTrackBg);
+            strokeRect(sl.loadButton, 1.0f, occupied ? kFluddCyan : rgbaHex(0x222A44, 0.8f));
+            drawTextCentered("LOAD", sl.loadButton, btnFont,
+                             occupied ? kFluddCyan : rgbaHex(0x52618A, 0.65f));
+
+            // Experimental Exact Save/Load buttons ONLY when explicitly opted in
+            if (deck.isExperimentalExactStatesEnabled() && sl.exactSaveButton.w > 0.0f) {
+                const float exFont = std::max(7.5f, sl.exactSaveButton.h * 0.42f);
+                fillRect(sl.exactSaveButton, rgbaHex(0x3A2116, 0.96f));
+                strokeRect(sl.exactSaveButton, 1.0f, kEclipseAmber);
+                drawTextCentered("EX SAVE", sl.exactSaveButton, exFont, kEclipseAmber);
+
+                const bool exactReady = occupied && info.hasExact;
+                fillRect(sl.exactLoadButton, exactReady ? rgbaHex(0x3D1B24, 0.96f) : kTrackBg);
+                strokeRect(sl.exactLoadButton, 1.0f, exactReady ? kRedCoinTint : rgbaHex(0x222A44, 0.8f));
+                drawTextCentered("EX LOAD", sl.exactLoadButton, exFont,
+                                 exactReady ? kRedCoinTint : rgbaHex(0x52618A, 0.65f));
+            }
+        }
+
+        // --- Row 5: Experimental Full-RAM Exact Save States Opt-In Gate ---
+        {
+            const bool expOn = deck.isExperimentalExactStatesEnabled();
+            const float rowFont = std::max(8.5f, ql.experimentalToggleButton.h * 0.36f);
+            fillRect(ql.experimentalToggleButton, expOn ? rgbaHex(0x3A1D24, 0.98f) : kPanelCard);
+            strokeRect(ql.experimentalToggleButton, border, expOn ? kRedCoinTint : kPanelBorder);
+            drawTextCentered(expOn ? "EXACT: ON [EXP]" : "EXPERIMENTAL EXACT STATES: OFF",
+                             ql.experimentalToggleButton, rowFont,
+                             expOn ? kRedCoinTint : kTextMuted);
+
+            if (expOn && ql.experimentalWarningBanner.w > 0.0f) {
+                fillRect(ql.experimentalWarningBanner, rgbaHex(0x382311, 0.96f));
+                strokeRect(ql.experimentalWarningBanner, border, kEclipseAmber);
+                drawTextCentered("WARNING: EXPERIMENTAL FULL-RAM STATES MAY CRASH",
+                                 ql.experimentalWarningBanner,
+                                 std::max(7.5f, rowFont * 0.88f), kEclipseAmber);
+            }
+        }
+    }
+
     void drawContentPane(const CompanionLayout& layout,
                          int surfaceHeight,
                          const CompanionSnapshot& snap,
                          const HudStripModel& hud,
                          CompanionTab activeTab,
-                         TrackerTabController& trackerTab) {
+                         TrackerTabController& trackerTab,
+                         const QuickDeckController& quickDeck,
+                         AutoDimPreset dimPreset,
+                         const QuickDeckSlotStore& slots) {
         const float pad = std::max(8.0f, 12.0f * layout.uiScale);
         const Rect card = computeContentCard(layout);
         fillRect(card, kPanelBg);
@@ -972,6 +1198,10 @@ struct CompanionRenderer::Impl {
 
         if (activeTab == CompanionTab::Tracker) {
             drawTrackerTab(layout, surfaceHeight, card, snap, trackerTab);
+            return;
+        }
+        if (activeTab == CompanionTab::QuickDeck) {
+            drawQuickDeckTab(layout, card, snap, quickDeck, dimPreset, slots);
             return;
         }
 
@@ -1271,6 +1501,14 @@ void CompanionRenderer::shutdown() {
             t = 0;
         }
     }
+    for (GLuint& t : impl_->slotThumbTex) {
+        if (t) {
+            g.DeleteTextures(1, &t);
+            t = 0;
+        }
+    }
+    impl_->slotHasThumb.fill(false);
+    impl_->uploadedSlotGen = 0;
     if (impl_->fontTex) {
         g.DeleteTextures(1, &impl_->fontTex);
         impl_->fontTex = 0;
@@ -1304,6 +1542,7 @@ void CompanionRenderer::syncSnapshotState(const CompanionSnapshot& snapshot, flo
     }
     powerCtrl_.update(snapshot, dtSeconds);
     uiState_.oledOff = powerCtrl_.isOledOff();
+    quickDeck_.syncSnapshot(snapshot);
 }
 
 void CompanionRenderer::render(int width, int height,
@@ -1336,6 +1575,7 @@ void CompanionRenderer::render(int width, int height,
     }
 
     impl_->syncDiscAssets(assets);
+    impl_->syncSlotThumbnails(globalQuickDeckSlots());
 
     g.ClearColor(kBgOled.r, kBgOled.g, kBgOled.b, 1.0f);
     g.Clear(kGL_COLOR_BUFFER_BIT);
@@ -1362,7 +1602,8 @@ void CompanionRenderer::render(int width, int height,
         const CompanionLayout layout = computeCompanionLayout(width, height);
         const HudStripModel hud = buildHudStripModel(snapshot);
         impl_->drawHudStrip(layout, hud);
-        impl_->drawContentPane(layout, height, snapshot, hud, uiState_.activeTab, trackerTab_);
+        impl_->drawContentPane(layout, height, snapshot, hud, uiState_.activeTab, trackerTab_,
+                               quickDeck_, powerCtrl_.autoDimPreset(), globalQuickDeckSlots());
         impl_->drawTabBar(layout, uiState_.activeTab);
         if (lastRoute_.isTransitionOrCutscene) {
             renderTransitionBadge(ctxCanvas, layout, lastRoute_);
@@ -1412,19 +1653,21 @@ bool CompanionRenderer::onTap(int width, int height, float x, float y, Companion
     }
     const CompanionTab prevTab = uiState_.activeTab;
     if (!hitOledOff && uiState_.handleTap(layout, x, y)) {
+        if (prevTab == CompanionTab::QuickDeck && uiState_.activeTab != CompanionTab::QuickDeck) {
+            quickDeck_.cancelHubConfirm();
+        }
         if (uiState_.activeTab == CompanionTab::Tracker && prevTab != CompanionTab::Tracker) {
             const Rect card = computeContentCard(layout);
             trackerTab_.onTabActivated(bridge.readSnapshot(), card, layout.uiScale);
         }
         return true;
     }
-    if (!hitOledOff && uiState_.activeTab == CompanionTab::QuickDeck &&
-        layout.quickDeckHudToggle.contains(x, y)) {
-        const TopHudMode nextMode = (bridge.requestedTopHudMode() == TopHudMode::CleanTop)
-            ? TopHudMode::ClassicTop
-            : TopHudMode::CleanTop;
-        bridge.pushCommand({CommandType::SetTopHudMode, static_cast<int32_t>(nextMode)});
-        return true;
+    if (!hitOledOff && uiState_.activeTab == CompanionTab::QuickDeck) {
+        const Rect card = computeContentCard(layout);
+        const CompanionSnapshot snap = bridge.readSnapshot();
+        if (quickDeck_.onTap(card, layout.uiScale, x, y, snap, bridge, powerCtrl_, globalQuickDeckSlots())) {
+            return true;
+        }
     }
     return res.outcome == OledTouchOutcome::RestoredFromAutoDim;
 }

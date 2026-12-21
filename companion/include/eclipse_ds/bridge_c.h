@@ -34,6 +34,22 @@ enum {
     ECLIPSE_DS_PHASE_LOADING = 7
 };
 
+/* CommandType values matching eclipse_ds::CommandType */
+enum {
+    ECLIPSE_DS_CMD_SET_TOP_HUD_MODE = 0,
+    ECLIPSE_DS_CMD_RESET_AREA = 1,
+    ECLIPSE_DS_CMD_RETURN_TO_HUB = 2,
+    ECLIPSE_DS_CMD_SWAP_CHARACTER = 3,
+    ECLIPSE_DS_CMD_SAVE_PORTABLE_STATE = 4,
+    ECLIPSE_DS_CMD_LOAD_PORTABLE_STATE = 5,
+    ECLIPSE_DS_CMD_SAVE_EXACT_STATE = 6,
+    ECLIPSE_DS_CMD_LOAD_EXACT_STATE = 7,
+    ECLIPSE_DS_CMD_OPEN_PORT_SETTINGS = 8
+};
+
+#define ECLIPSE_DS_EXTENDED_FLAGS_BYTES 0x90
+#define ECLIPSE_DS_QUICK_DECK_SLOTS 3
+
 /* DiscIconId values matching eclipse_ds::DiscIconId */
 enum {
     ECLIPSE_DS_ICON_SHINE = 0,
@@ -134,6 +150,41 @@ int eclipse_ds_decode_gc_texture_raw(const uint8_t* src,
                                      uint32_t width,
                                      uint32_t height,
                                      uint8_t* outRgba);
+
+/* Experimental Exact Save States opt-in flag (false by default; enforced on game thread). */
+int eclipse_ds_is_experimental_exact_states_enabled(void);
+void eclipse_ds_set_experimental_exact_states_enabled(int enabled);
+
+/* Eclipse extended portable save-state sidecar serialization (0x90-byte +0x1F4 block + character). */
+int eclipse_ds_serialize_eclipse_extras_raw(uint8_t activeCharacter,
+                                            const uint8_t* extFlags90,
+                                            uint8_t* outBuf,
+                                            uint32_t outCap,
+                                            uint32_t* outLen);
+int eclipse_ds_deserialize_eclipse_extras_raw(const uint8_t* data,
+                                              uint32_t len,
+                                              uint8_t* outActiveCharacter,
+                                              uint8_t* outExtFlags90);
+
+/* Eclipse Reset Area root-world helpers callable from C/gnu++03 game hooks. */
+uint8_t eclipse_ds_resolve_reset_area_root_stage(uint8_t currentStageId, uint8_t prevStageId);
+int eclipse_ds_stage_supports_episode_select(uint8_t stageId);
+
+/* Submit Quick Deck save-state slot metadata + optional live RGBA thumbnail to companion UI. */
+void eclipse_ds_submit_slot_info_raw(int slotIndex,
+                                     int occupied,
+                                     uint8_t stageId,
+                                     uint8_t episodeId,
+                                     uint8_t activeCharacter,
+                                     uint16_t shines,
+                                     uint16_t blueCoins,
+                                     int64_t createdEpoch,
+                                     int hasExact,
+                                     const char* stageName,
+                                     const char* timestampText,
+                                     uint32_t thumbW,
+                                     uint32_t thumbH,
+                                     const uint8_t* thumbRgba);
 
 #ifdef __cplusplus
 }

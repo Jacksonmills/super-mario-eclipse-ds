@@ -180,6 +180,10 @@ public:
     void setRequestedTopHudMode(TopHudMode mode);
     TopHudMode requestedTopHudMode() const;
 
+    // Opt-in Experimental Exact Save States flag (false by default; enforced on game thread).
+    void setExperimentalExactStates(bool enabled);
+    bool isExperimentalExactStatesEnabled() const;
+
 private:
     mutable std::mutex snapshotMutex_;
     std::array<CompanionSnapshot, 2> buffers_{};
@@ -194,6 +198,7 @@ private:
 
     std::atomic<bool> secondaryDisplayActive_{false};
     std::atomic<uint8_t> requestedTopHud_{static_cast<uint8_t>(TopHudMode::CleanTop)};
+    std::atomic<bool> experimentalExactStates_{false};
 };
 
 CompanionBridge& globalBridge();

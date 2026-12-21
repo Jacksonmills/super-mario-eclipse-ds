@@ -5,6 +5,7 @@
 #include "eclipse_ds/context_state.h"
 #include "eclipse_ds/disc_assets.h"
 #include "eclipse_ds/hud_strip.h"
+#include "eclipse_ds/quick_deck.h"
 #include "eclipse_ds/tracker_tab.h"
 
 #include <chrono>
@@ -51,6 +52,9 @@ public:
     const TrackerTabController& trackerTab() const { return trackerTab_; }
     TrackerTabController& trackerTab() { return trackerTab_; }
 
+    const QuickDeckController& quickDeck() const { return quickDeck_; }
+    QuickDeckController& quickDeck() { return quickDeck_; }
+
 private:
     struct Impl;
     Impl* impl_ = nullptr;
@@ -61,6 +65,7 @@ private:
     bool hasSyncedSnapshot_ = false;
     std::chrono::steady_clock::time_point lastRenderTime_{};
     TrackerTabController trackerTab_{};
+    QuickDeckController quickDeck_{};
 };
 
 }  // namespace eclipse_ds

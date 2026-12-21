@@ -2,6 +2,7 @@
 #include "eclipse_ds/bridge.h"
 #include "eclipse_ds/disc_assets.h"
 #include "eclipse_ds/hud_mode.h"
+#include "eclipse_ds/quick_deck.h"
 
 #include <algorithm>
 #include <cstring>
@@ -203,6 +204,104 @@ int eclipse_ds_decode_gc_texture_raw(const uint8_t* src,
                                      uint32_t height,
                                      uint8_t* outRgba) {
     return eclipse_ds::decodeGcTexture(src, srcBytes, fmt, width, height, nullptr, 0, 0, outRgba) ? 1 : 0;
+}
+
+int eclipse_ds_is_experimental_exact_states_enabled(void) {
+    return eclipse_ds::globalBridge().isExperimentalExactStatesEnabled() ? 1 : 0;
+}
+
+void eclipse_ds_set_experimental_exact_states_enabled(int enabled) {
+    eclipse_ds::globalBridge().setExperimentalExactStates(enabled != 0);
+}
+
+int eclipse_ds_serialize_eclipse_extras_raw(uint8_t activeCharacter,
+                                            const uint8_t* extFlags90,
+                                            uint8_t* outBuf,
+                                            uint32_t outCap,
+                                            uint32_t* outLen) {
+    if (!extFlags90 || !outBuf || !outLen) {
+        return 0;
+    }
+    eclipse_ds::EclipsePortableExtras extras{};
+    extras.activeCharacter = activeCharacter;
+    std::memcpy(extras.extendedFlags.data(), extFlags90, eclipse_ds::kEclipseExtendedFlagsBytes);
+    const std::vector<uint8_t> encoded = eclipse_ds::serializeEclipsePortableExtras(extras);
+    if (encoded.size() > outCap) {
+        return 0;
+    }
+    std::memcpy(outBuf, encoded.data(), encoded.size());
+    *outLen = static_cast<uint32_t>(encoded.size());
+    return 1;
+}
+
+int eclipse_ds_deserialize_eclipse_extras_raw(const uint8_t* data,
+                                              uint32_t len,
+                                              uint8_t* outActiveCharacter,
+                                              uint8_t* outExtFlags90) {
+    if (!data || !outActiveCharacter || !outExtFlags90) {
+        return 0;
+    }
+    eclipse_ds::EclipsePortableExtras extras{};
+    if (!eclipse_ds::deserializeEclipsePortableExtras(data, len, extras)) {
+        return 0;
+    }
+    *outActiveCharacter = extras.activeCharacter;
+    std::memcpy(outExtFlags90, extras.extendedFlags.data(), eclipse_ds::kEclipseExtendedFlagsBytes);
+    return 1;
+}
+
+uint8_t eclipse_ds_resolve_reset_area_root_stage(uint8_t currentStageId, uint8_t prevStageId) {
+    return eclipse_ds::resolveResetAreaRootStage(currentStageId, prevStageId);
+}
+
+int eclipse_ds_stage_supports_episode_select(uint8_t stageId) {
+    return eclipse_ds::stageSupportsEpisodeSelect(stageId) ? 1 : 0;
+}
+
+void eclipse_ds_submit_slot_info_raw(int slotIndex,
+                                     int occupied,
+                                     uint8_t stageId,
+                                     uint8_t episodeId,
+                                     uint8_t activeCharacter,
+                                     uint16_t shines,
+                                     uint16_t blueCoins,
+                                     int64_t createdEpoch,
+                                     int hasExact,
+                                     const char* stageName,
+                                     const char* timestampText,
+                                     uint32_t thumbW,
+                                     uint32_t thumbH,
+                                     const uint8_t* thumbRgba) {
+    if (slotIndex < 0 || slotIndex >= eclipse_ds::kQuickDeckSaveSlots) {
+        return;
+    }
+    if (!occupied) {
+        eclipse_ds::globalQuickDeckSlots().clearSlot(slotIndex);
+        return;
+    }
+    eclipse_ds::QuickDeckSlotInfo info{};
+    info.occupied = true;
+    info.slotIndex = slotIndex;
+    info.stageId = stageId;
+    info.episodeId = episodeId;
+    info.activeCharacter = activeCharacter;
+    info.shines = shines;
+    info.blueCoins = blueCoins;
+    info.createdEpoch = createdEpoch;
+    info.hasExact = (hasExact != 0);
+    if (stageName) {
+        info.stageName = stageName;
+    }
+    if (timestampText) {
+        info.timestampText = timestampText;
+    }
+    if (thumbRgba && thumbW > 0 && thumbH > 0) {
+        const size_t bytes = static_cast<size_t>(thumbW) * static_cast<size_t>(thumbH) * 4u;
+        info.thumbnail.width = thumbW;
+        info.thumbnail.height = thumbH;
+        info.thumbnail.rgba.assign(thumbRgba, thumbRgba + bytes);
+    }
+    eclipse_ds::globalQuickDeckSlots().setSlot(slotIndex, info);
 }
 
 }  // extern "C"

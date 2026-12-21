@@ -18,6 +18,7 @@ sources=(
   "$root/companion/src/ui_hud_strip.cpp"
   "$root/companion/src/tracker_data.cpp"
   "$root/companion/src/ui_tracker_tab.cpp"
+  "$root/companion/src/ui_deck_tab.cpp"
   "$root/companion/src/disc_assets.cpp"
   "$root/companion/src/renderer_gl.cpp"
   "$root/companion/tests/test_companion_bridge.cpp"

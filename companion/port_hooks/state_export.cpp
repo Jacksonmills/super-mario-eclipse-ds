@@ -2,6 +2,7 @@
 // live Super Mario Eclipse state snapshots and runtime-extracted disc UI
 // textures/fonts across the narrow CompanionBridge seam.
 #include "state_export.h"
+#include "command_exec.h"
 #include "file_select_export.h"
 #include "eclipse_ds/bridge_c.h"
 
@@ -533,16 +534,15 @@ void eclipse_ds_game_frame(TApplication* app) {
         }
     }
 
+    // Tick deferred stage transitions & Quick Deck save-slot thumbnail scans.
+    eclipse_ds_command_exec_tick(app);
+
     // Drain any queued companion commands safely on the game thread before publishing
     // this frame's snapshot so both screens reflect mode changes on the exact same frame.
     uint8_t cmdType = 0;
     int32_t cmdArg = 0;
     while (eclipse_ds_pop_command_raw(&cmdType, &cmdArg)) {
-        if (eclipse_ds_apply_hud_command_raw(cmdType, cmdArg)) {
-            fprintf(stderr, "[eclipse-ds] top HUD mode -> %s (effective=%s)\n",
-                    cmdArg == 0 ? "CleanTop" : "ClassicTop",
-                    eclipse_ds_get_effective_top_hud() == 0 ? "CleanTop" : "ClassicTop");
-        }
+        eclipse_ds_exec_game_command(app, cmdType, cmdArg);
     }
 
     eclipse_ds_publish_snapshot_raw(&raw);

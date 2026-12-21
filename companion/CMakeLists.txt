@@ -11,6 +11,7 @@ add_library(eclipse_ds_companion STATIC
   src/ui_context_views.cpp
   src/ui_hud_strip.cpp
   src/ui_tracker_tab.cpp
+  src/ui_deck_tab.cpp
   src/renderer_gl.cpp
   port_hooks/file_select_export.cpp
 )

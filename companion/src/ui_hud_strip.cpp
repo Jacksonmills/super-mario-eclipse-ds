@@ -1,4 +1,5 @@
 #include "eclipse_ds/hud_strip.h"
+#include "eclipse_ds/quick_deck.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -186,20 +187,16 @@ CompanionLayout computeCompanionLayout(int surfaceWidth, int surfaceHeight) {
     layout.tabOledOff = Rect{tx, btnY, std::max(1.0f, innerX + innerW - tx), btnH};
 
     // Quick Deck interactive Top HUD Mode toggle button inside the content card.
+    // Computed directly from computeQuickDeckLayout so hitboxes stay single-source-of-truth.
     const float cardPad = std::max(8.0f, 12.0f * layout.uiScale);
-    const float cardX = layout.content.x + cardPad;
-    const float cardY = layout.content.y + cardPad * 0.5f;
-    const float cardW = std::max(16.0f, layout.content.w - 2.0f * cardPad);
-    const float cardH = std::max(16.0f, layout.content.h - cardPad);
-    const float toggleY = cardY + cardPad + std::max(14.0f, 20.0f * layout.uiScale) +
-                          std::max(11.0f, 14.0f * layout.uiScale) * 2.1f;
-    const float toggleH = std::clamp(cardH * 0.22f, 36.0f, 64.0f);
-    layout.quickDeckHudToggle = Rect{
-        cardX + cardPad,
-        std::min(toggleY, cardY + cardH - cardPad - toggleH),
-        std::max(16.0f, cardW - 2.0f * cardPad),
-        toggleH,
+    const Rect contentCard{
+        layout.content.x + cardPad,
+        layout.content.y + cardPad * 0.5f,
+        std::max(16.0f, layout.content.w - 2.0f * cardPad),
+        std::max(16.0f, layout.content.h - cardPad),
     };
+    const QuickDeckLayout deckLayout = computeQuickDeckLayout(contentCard, layout.uiScale, false, false);
+    layout.quickDeckHudToggle = deckLayout.hudModeButton;
 
     return layout;
 }

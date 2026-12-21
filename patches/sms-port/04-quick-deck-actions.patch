@@ -1,0 +1,266 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -284,6 +284,9 @@
+   target_include_directories(sms_game PRIVATE ${ECLIPSE_DS_COMPANION_DIR}/include ${ECLIPSE_DS_COMPANION_DIR}/port_hooks)
+   target_compile_definitions(sms_game PRIVATE ECLIPSE_DS_COMPANION=1)
+ endif()
++if(TARGET eclipse_ds_companion)
++  target_sources(sms_game PRIVATE ${ECLIPSE_DS_COMPANION_DIR}/port_hooks/command_exec.cpp)
++endif()
+ # port_include must stay ahead of the game headers: its dolphin/types.h
+ # overrides the decomp's (LP64 integer widths, weak AT_ADDRESS globals).
+ if(DEFINED SMS_CP932_ROOT)
+--- a/platform/savestate/savestate.cpp
++++ b/platform/savestate/savestate.cpp
+@@ -984,4 +984,198 @@
+ 	*artW = a->artW;
+ 	return a->tex;
+ }
++
++// --- Eclipse DS Quick Deck Portable / Experimental Exact Save State Slots ---
++namespace {
++
++std::string quick_slot_file_path(int slot)
++{
++	return state_dir() + "/quick_slot_" + std::to_string(slot + 1) + ".smsstate";
++}
++
++} // namespace
++
++extern "C" int port_savestate_is_writing(void)
++{
++	return g_writing.load() ? 1 : 0;
++}
++
++extern "C" int port_savestate_quick_slot_path(int slot, char* outPath, int outPathLen)
++{
++	if (slot < 0 || slot >= 3 || !outPath || outPathLen <= 0)
++		return 0;
++	const std::string p = quick_slot_file_path(slot);
++	if (!exists(p))
++		return 0;
++	snprintf(outPath, (size_t)outPathLen, "%s", p.c_str());
++	return 1;
++}
++
++extern "C" int port_savestate_save_quick_slot(int slot,
++                                              const PortSaveStatePortable* portable,
++                                              const uint8_t* extras,
++                                              uint32_t extrasLen,
++                                              int includeExact)
++{
++	if (slot < 0 || slot >= 3 || !portable)
++		return 0;
++	if (g_writing.exchange(true)) {
++		set_message("Still saving the last state");
++		return 0;
++	}
++	if (port_dvd_busy() || port_os_irq_work_pending()) {
++		g_writing = false;
++		set_message("Could not save the state: the game is busy");
++		return 0;
++	}
++	Info info = current_info();
++	const bool exact = (includeExact != 0) && info.rangeCount && has_fingerprint();
++	if (!exact) {
++		info.rangeCount = 0;
++		info.globalsSize = 0;
++	}
++	Pending* job = new Pending;
++	job->path = quick_slot_file_path(slot);
++
++	const std::string json = metadata(info, *portable, exact);
++	job->small.push_back(savestate::make_chunk("JSON", json.data(), json.size(), false));
++	const std::vector<uint8_t> png = thumbnail();
++	if (!png.empty())
++		job->small.push_back(savestate::make_chunk("THMB", png.data(), png.size(), false));
++	job->small.push_back(savestate::make_chunk("INFO", &info, sizeof info, false));
++	job->small.push_back(savestate::make_chunk("PORT", portable, sizeof *portable, false));
++	if (extras && extrasLen > 0)
++		job->small.push_back(savestate::make_chunk("ECEX", extras, extrasLen, false));
++	if (exact) {
++		const std::vector<ThreadSig> threads = thread_sigs();
++		job->small.push_back(
++		    savestate::make_chunk("THRD", threads.data(), threads.size() * sizeof(ThreadSig), false));
++		job->mem1.assign(port_mem1_base, port_mem1_base + port_mem1_size);
++		u32 aramSize;
++		u32* alloc;
++		if (const u8* aram = port_ar_memory(&aramSize, &alloc))
++			job->aram.assign(aram, aram + aramSize);
++		job->globals.reserve(info.globalsSize);
++		for (uint32_t i = 0; i < range_count(); i++) {
++			const u8* a = (const u8*)(uintptr_t)kRanges.ranges[i][0];
++			const u8* b = (const u8*)(uintptr_t)kRanges.ranges[i][1];
++			job->globals.insert(job->globals.end(), a, b);
++		}
++	}
++	port_log("[savestate] saving quick slot %d -> %s (%s)\n",
++	         slot + 1, job->path.c_str(), exact ? "exact+portable" : "portable");
++	write_in_background(job);
++	return 1;
++}
++
++extern "C" int port_savestate_load_quick_slot_portable(int slot,
++                                                       PortSaveStatePortable* outPortable,
++                                                       uint8_t* outExtras,
++                                                       uint32_t outCap,
++                                                       uint32_t* outLen)
++{
++	if (outLen)
++		*outLen = 0;
++	if (slot < 0 || slot >= 3 || !outPortable)
++		return 0;
++	const std::string p = quick_slot_file_path(slot);
++	static const char* const kWanted[] = { "INFO", "PORT", "ECEX" };
++	std::vector<Chunk> chunks;
++	Info saved;
++	const Info now = current_info();
++	if (!savestate::read_file(p, &chunks, kWanted, 3) || !read_info(chunks, &saved) || !same_game(saved, now))
++		return 0;
++	if (!read_portable(chunks, outPortable))
++		return 0;
++	if (const Chunk* ec = savestate::find_chunk(chunks, "ECEX")) {
++		if (outExtras && outLen && ec->rawSize <= outCap &&
++		    savestate::chunk_data(*ec, outExtras, (size_t)ec->rawSize)) {
++			*outLen = (uint32_t)ec->rawSize;
++		}
++	}
++	return 1;
++}
++
++extern "C" int port_savestate_quick_slot_info(int slot,
++                                              PortSaveStateInfo* outInfo,
++                                              uint8_t* outActiveChar,
++                                              uint8_t** outThumbRgba,
++                                              uint32_t* outThumbW,
++                                              uint32_t* outThumbH)
++{
++	if (outThumbRgba) *outThumbRgba = nullptr;
++	if (outThumbW) *outThumbW = 0;
++	if (outThumbH) *outThumbH = 0;
++	if (outActiveChar) *outActiveChar = 0;
++	if (slot < 0 || slot >= 3 || !outInfo)
++		return 0;
++	const std::string p = quick_slot_file_path(slot);
++	if (!exists(p))
++		return 0;
++	static const char* const kWanted[] = { "INFO", "PORT", "ECEX", "THMB" };
++	std::vector<Chunk> chunks;
++	Info saved;
++	const Info now = current_info();
++	if (!savestate::read_file(p, &chunks, kWanted, 4) || !read_info(chunks, &saved) || !same_game(saved, now))
++		return 0;
++	memset(outInfo, 0, sizeof *outInfo);
++	outInfo->area = -1;
++	snprintf(outInfo->path, sizeof outInfo->path, "%s", p.c_str());
++	PortSaveStatePortable portState;
++	if (read_portable(chunks, &portState)) {
++		snprintf(outInfo->stageName, sizeof outInfo->stageName, "%s", portState.stageName);
++		snprintf(outInfo->episodeName, sizeof outInfo->episodeName, "%s", portState.episodeName);
++		outInfo->area = portState.area;
++		outInfo->hasCounts = 1;
++		outInfo->shines = portState.gameInts[0];
++		outInfo->blueCoins = portState.gameInts[1];
++		outInfo->coins = portState.gameInts[2];
++		outInfo->lives = portState.cardInts[1];
++	}
++	outInfo->created = saved.created;
++	when_text(saved.created, outInfo->when, sizeof outInfo->when);
++	outInfo->sameGame = 1;
++	const char* why = nullptr;
++	outInfo->exact = exact_compatible(saved, now, &why) ? 1 : 0;
++	if (const Chunk* ec = savestate::find_chunk(chunks, "ECEX")) {
++		if (ec->rawSize >= 12) {
++			std::vector<uint8_t> raw((size_t)ec->rawSize);
++			if (savestate::chunk_data(*ec, raw.data(), raw.size()) &&
++			    memcmp(raw.data(), "EDSE", 4) == 0 && outActiveChar) {
++				*outActiveChar = raw[8];
++			}
++		}
++	}
++	if (outThumbRgba && outThumbW && outThumbH) {
++		if (const Chunk* th = savestate::find_chunk(chunks, "THMB")) {
++			if (th->codec == savestate::CODEC_RAW && !th->stored.empty()) {
++				int pw = 0, ph = 0, n = 0;
++				stbi_uc* rgba = stbi_load_from_memory(
++				    th->stored.data(), (int)th->stored.size(), &pw, &ph, &n, 4);
++				if (rgba && pw > 0 && ph > 0) {
++					const int maxW = 160, maxH = 96;
++					const float scale = std::min(1.0f, std::min((float)maxW / pw, (float)maxH / ph));
++					const int tw = std::max(4, (int)(pw * scale));
++					const int thH = std::max(4, (int)(ph * scale));
++					uint8_t* out = (uint8_t*)malloc((size_t)tw * (size_t)thH * 4u);
++					if (out) {
++						for (int y = 0; y < thH; ++y) {
++							for (int x = 0; x < tw; ++x) {
++								memcpy(out + ((size_t)y * (size_t)tw + (size_t)x) * 4u,
++								       rgba + ((size_t)(y * ph / thH) * (size_t)pw + (size_t)(x * pw / tw)) * 4u,
++								       4u);
++							}
++						}
++						*outThumbRgba = out;
++						*outThumbW = (uint32_t)tw;
++						*outThumbH = (uint32_t)thH;
++					}
++				}
++				if (rgba)
++					stbi_image_free(rgba);
++			}
++		}
++	}
++	return 1;
++}
+ 
+--- /dev/null
++++ b/decomp-patches/zzzzz-eclipse-ds-04-savestate-hooks.patch
+@@ -0,0 +1,50 @@
++Reason: eclipse-ds: expose portable & experimental exact save-state helpers to Quick Deck command_exec
++--- a/src/System/Application.cpp
+++++ b/src/System/Application.cpp
++@@ -1274,6 +1274,46 @@
++ 		break;
++ 	}
++ }
+++
+++#ifdef ECLIPSE_DS_COMPANION
+++void eclipse_ds_collect_portable_state(TApplication* app, PortSaveStatePortable* out)
+++{
+++	if (!app || !out)
+++		return;
+++	ApplicationStateCollect(app, out);
+++}
+++
+++void eclipse_ds_begin_portable_warp(TApplication* app,
+++                                    const PortSaveStatePortable* portable,
+++                                    int paused)
+++{
+++	if (!app || !portable || sStateLoadPhase != STATE_LOAD_IDLE)
+++		return;
+++	sStateLoad = *portable;
+++	if (paused) {
+++		sStateLoadPhase  = STATE_LOAD_UNPAUSE;
+++		sStateLoadFrames = 0;
+++		PauseMenuCloseForStateLoad();
+++	} else if (gpMarDirector) {
+++		ApplicationStateStartWarp(app, gpMarDirector);
+++	}
+++}
+++
+++void eclipse_ds_begin_exact_load_path(TApplication* app, const char* path, int paused)
+++{
+++	if (!app || !path || !path[0] || sStateLoadPhase != STATE_LOAD_IDLE)
+++		return;
+++	if (port_savestate_can_load_exact(path)) {
+++		snprintf(sStateLoadPath, sizeof sStateLoadPath, "%s", path);
+++		sStateLoadPhase  = STATE_LOAD_FADE_OUT;
+++		sStateLoadFrames = 0;
+++		app->mFader->setColor(JUtility::TColor(0, 0, 0, 0));
+++		app->mFader->startFadeoutT(kStateFadeSeconds);
+++	} else if (gpMarDirector) {
+++		ApplicationStateLoad(app, gpMarDirector, paused != 0, path);
+++	}
+++}
+++#endif
++ #endif
++ 
++ // TODO: frame 0x50 short (0x70 before the display's video was read through

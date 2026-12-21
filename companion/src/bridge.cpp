@@ -169,6 +169,14 @@ TopHudMode CompanionBridge::requestedTopHudMode() const {
     return static_cast<TopHudMode>(requestedTopHud_.load(std::memory_order_acquire));
 }
 
+void CompanionBridge::setExperimentalExactStates(bool enabled) {
+    experimentalExactStates_.store(enabled, std::memory_order_release);
+}
+
+bool CompanionBridge::isExperimentalExactStatesEnabled() const {
+    return experimentalExactStates_.load(std::memory_order_acquire);
+}
+
 CompanionBridge& globalBridge() {
     static CompanionBridge instance;
     return instance;
