@@ -2,11 +2,14 @@
 #define ECLIPSE_DS_RENDERER_H
 
 #include "eclipse_ds/bridge.h"
+#include "eclipse_ds/context_state.h"
 #include "eclipse_ds/disc_assets.h"
 #include "eclipse_ds/hud_strip.h"
 #include "eclipse_ds/map_baker.h"
 #include "eclipse_ds/map_tab.h"
+#include "eclipse_ds/tracker_tab.h"
 
+#include <chrono>
 #include <cstdint>
 
 namespace eclipse_ds {
@@ -37,7 +40,10 @@ public:
     // Pointer / touch tap in surface coordinates (pixels from top-left).
     bool onTap(int width, int height, float x, float y, CompanionBridge& bridge);
 
-    // Multi-touch / desktop mouse pointer events (drag-pan, pinch-zoom, and tap dispatch).
+    // Updates last routed view & power state (used by render() and deterministic host tests).
+    void syncSnapshotState(const CompanionSnapshot& snapshot, float dtSeconds);
+
+    // Multi-touch / desktop mouse pointer events (Map drag-pan/pinch-zoom, Tracker scroll, and tap dispatch).
     bool onPointerEvent(int width,
                         int height,
                         int32_t pointerId,
@@ -46,7 +52,13 @@ public:
                         float y,
                         CompanionBridge& bridge);
 
-    // Desktop scroll-wheel zoom at cursor position (pixels from top-left).
+    // Touch / mouse drag and scroll-wheel events for scrollable tabs (e.g. Tracker).
+    bool onPointerDown(int width, int height, float x, float y, CompanionBridge& bridge);
+    bool onPointerMove(int width, int height, float x, float y, CompanionBridge& bridge);
+    void onPointerUp();
+    bool onScrollWheel(int width, int height, float deltaY, CompanionBridge& bridge);
+
+    // Desktop scroll-wheel zoom at cursor position (Map tab) or list scroll (Tracker tab).
     bool onScrollWheel(int width,
                        int height,
                        float x,
@@ -60,12 +72,24 @@ public:
     const MapCameraState& mapCamera() const { return mapCamera_; }
     MapCameraState& mapCamera() { return mapCamera_; }
 
+    const OledPowerController& powerController() const { return powerCtrl_; }
+    OledPowerController& powerController() { return powerCtrl_; }
+
+    const TrackerTabController& trackerTab() const { return trackerTab_; }
+    TrackerTabController& trackerTab() { return trackerTab_; }
+
 private:
     struct Impl;
     Impl* impl_ = nullptr;
     CompanionUiState uiState_{};
     MapCameraState mapCamera_{};
     MapGestureTracker gestures_{};
+    OledPowerController powerCtrl_{};
+    ContextRoute lastRoute_{};
+    bool hasRenderTimestamp_ = false;
+    bool hasSyncedSnapshot_ = false;
+    std::chrono::steady_clock::time_point lastRenderTime_{};
+    TrackerTabController trackerTab_{};
 };
 
 }  // namespace eclipse_ds

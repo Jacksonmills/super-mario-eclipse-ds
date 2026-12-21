@@ -2,6 +2,7 @@
 // live Super Mario Eclipse state snapshots and runtime-extracted disc UI
 // textures/fonts across the narrow CompanionBridge seam.
 #include "state_export.h"
+#include "file_select_export.h"
 #include "map_export.h"
 #include "eclipse_ds/bridge_c.h"
 
@@ -416,6 +417,9 @@ void eclipse_ds_game_frame(TApplication* app) {
 
     raw.phase = mapGamePhase(app);
     raw.fadeAlpha = readFadeAlpha(app);
+    if (raw.phase == ECLIPSE_DS_PHASE_TITLE || raw.phase == ECLIPSE_DS_PHASE_FILE_SELECT) {
+        eclipse_ds_export_file_select_slots(raw.saveSlots, ECLIPSE_DS_SAVE_SLOTS);
+    }
     if (app) {
         raw.stageId = app->mCurrArea.getStage();
         raw.episodeId = app->mCurrArea.getScenario();
