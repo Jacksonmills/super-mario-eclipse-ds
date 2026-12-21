@@ -185,6 +185,24 @@ int eclipse_ds_desktop_handle_event(const union SDL_Event* ev) {
     }
 
     switch (ev->type) {
+    case SDL_KEYDOWN:
+    case SDL_KEYUP:
+        if (ev->key.keysym.scancode == SDL_SCANCODE_H) {
+            if (ev->type == SDL_KEYDOWN && !ev->key.repeat) {
+                eclipse_ds::CompanionBridge& bridge = eclipse_ds::globalBridge();
+                const eclipse_ds::TopHudMode nextMode =
+                    (bridge.requestedTopHudMode() == eclipse_ds::TopHudMode::CleanTop)
+                        ? eclipse_ds::TopHudMode::ClassicTop
+                        : eclipse_ds::TopHudMode::CleanTop;
+                bridge.pushCommand({eclipse_ds::CommandType::SetTopHudMode,
+                                    static_cast<int32_t>(nextMode)});
+                std::fprintf(stderr, "[eclipse-ds] hotkey H: requesting %s\n",
+                             nextMode == eclipse_ds::TopHudMode::CleanTop ? "CleanTop" : "ClassicTop");
+            }
+            return 1;
+        }
+        return 0;
+
     case SDL_WINDOWEVENT:
         if (ev->window.windowID != s_compWindowId) return 0;
         if (ev->window.event == SDL_WINDOWEVENT_CLOSE) {
@@ -249,6 +267,9 @@ int eclipse_ds_desktop_handle_event(const union SDL_Event* ev) {
 
 void eclipse_ds_desktop_shutdown(void) {
     eclipse_ds::globalBridge().setSecondaryDisplayActive(false);
+    SDL_Window* prevWin = SDL_GL_GetCurrentWindow();
+    SDL_GLContext prevCtx = SDL_GL_GetCurrentContext();
+    const bool restorePrev = prevWin && prevCtx && prevWin != s_compWindow;
     if (s_compWindow && s_compCtx) {
         SDL_GL_MakeCurrent(s_compWindow, s_compCtx);
         s_renderer.shutdown();
@@ -265,6 +286,9 @@ void eclipse_ds_desktop_shutdown(void) {
         s_compWindow = nullptr;
     }
     s_compWindowId = 0;
+    if (restorePrev) {
+        SDL_GL_MakeCurrent(prevWin, prevCtx);
+    }
 }
 
 }  // extern "C"

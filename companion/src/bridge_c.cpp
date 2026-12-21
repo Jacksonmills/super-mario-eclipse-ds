@@ -1,10 +1,16 @@
 #include "eclipse_ds/bridge_c.h"
 #include "eclipse_ds/bridge.h"
 #include "eclipse_ds/disc_assets.h"
+#include "eclipse_ds/hud_mode.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <mutex>
+
+namespace {
+std::mutex g_hudCtrlMutex;
+}  // namespace
 
 namespace {
 std::atomic<bool> s_runtimeReady{false};
@@ -109,6 +115,45 @@ uint8_t eclipse_ds_get_effective_top_hud(void) {
     return static_cast<uint8_t>(
         eclipse_ds::resolveEffectiveTopHud(bridge.requestedTopHudMode(),
                                            bridge.isSecondaryDisplayActive()));
+}
+
+void eclipse_ds_hud_init_with_path(const char* configPath) {
+    std::lock_guard<std::mutex> lock(g_hudCtrlMutex);
+    eclipse_ds::HudModeController& ctrl = eclipse_ds::globalHudModeController();
+    const std::string resolved = (configPath && configPath[0] != '\0')
+        ? std::string(configPath)
+        : eclipse_ds::resolveDefaultConfigPath();
+    ctrl.loadFromDisk(resolved);
+    eclipse_ds::CompanionBridge& bridge = eclipse_ds::globalBridge();
+    ctrl.setSecondaryDisplayActive(bridge.isSecondaryDisplayActive());
+    bridge.setRequestedTopHudMode(ctrl.requestedMode());
+}
+
+void eclipse_ds_hud_init(void) {
+    eclipse_ds_hud_init_with_path(nullptr);
+}
+
+int eclipse_ds_apply_hud_command_raw(uint8_t cmdType, int32_t arg0) {
+    std::lock_guard<std::mutex> lock(g_hudCtrlMutex);
+    eclipse_ds::HudModeController& ctrl = eclipse_ds::globalHudModeController();
+    eclipse_ds::CompanionBridge& bridge = eclipse_ds::globalBridge();
+    ctrl.setSecondaryDisplayActive(bridge.isSecondaryDisplayActive());
+    const eclipse_ds::CompanionCommand cmd{
+        static_cast<eclipse_ds::CommandType>(cmdType),
+        arg0,
+    };
+    if (!ctrl.applyCommand(cmd, true)) {
+        return 0;
+    }
+    bridge.setRequestedTopHudMode(ctrl.requestedMode());
+    return 1;
+}
+
+uint32_t eclipse_ds_get_top_hud_hidden_mask(uint8_t phase) {
+    const eclipse_ds::CompanionBridge& bridge = eclipse_ds::globalBridge();
+    const eclipse_ds::TopHudMode effective = eclipse_ds::resolveEffectiveTopHud(
+        bridge.requestedTopHudMode(), bridge.isSecondaryDisplayActive());
+    return eclipse_ds::computeTopHudHiddenMask(effective, static_cast<eclipse_ds::GamePhase>(phase));
 }
 
 void eclipse_ds_submit_disc_icon_timg(uint8_t iconId, const void* resTimg, uint32_t maxBytes) {

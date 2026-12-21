@@ -13,6 +13,7 @@ add_library(eclipse_ds_companion ${_companion_lib_type}
   src/bridge_c.cpp
   src/context_state.cpp
   src/disc_assets.cpp
+  src/hud_mode.cpp
   src/tracker_data.cpp
   src/ui_context_views.cpp
   src/ui_hud_strip.cpp

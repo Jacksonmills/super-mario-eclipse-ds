@@ -1,0 +1,122 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -282,6 +282,7 @@
+ target_sources(sms_game PRIVATE ${SMS_PORT_SRC}/savestate_menu.cpp)
+ if(TARGET eclipse_ds_companion)
+   target_sources(sms_game PRIVATE ${ECLIPSE_DS_COMPANION_DIR}/port_hooks/state_export.cpp)
++  target_sources(sms_game PRIVATE ${ECLIPSE_DS_COMPANION_DIR}/port_hooks/hud_mode.cpp)
+   target_include_directories(sms_game PRIVATE ${ECLIPSE_DS_COMPANION_DIR}/include ${ECLIPSE_DS_COMPANION_DIR}/port_hooks)
+   target_compile_definitions(sms_game PRIVATE ECLIPSE_DS_COMPANION=1)
+ endif()
+--- /dev/null
++++ b/decomp-patches/zzzzz-eclipse-ds-02-hud-draw.patch
+@@ -0,0 +1,109 @@
++Reason: eclipse-ds: per-element Clean Top HUD hiding on TGCConsole2 draw pass only (preserves pause menu, FLUDD dialogue, subtitles, animations, and audio cues)
++--- a/src/GC2D/GCConsole2.cpp
+++++ b/src/GC2D/GCConsole2.cpp
++@@ -40,6 +40,10 @@
++ #include <stdio.h>
++ #include <string.h>
++ #ifdef TARGET_PC
+++#ifdef ECLIPSE_DS_COMPANION
+++#include "eclipse_ds/bridge_c.h"
+++#include "hud_mode.h"
+++#endif
++ #include <sms_modhook.h>
++ 
++ // A camera's isDemoCamera() with its isSimpleDemoCamera() call redirected to
++@@ -347,7 +351,12 @@
++ 	bounds = pane->getPane()->getGlobalBounds();
++ 	position.set(bounds.x1 + bounds.getWidth() * 0.5f,
++ 	             bounds.y1 + bounds.getHeight() * 0.5f, 0.0f);
+++#ifdef ECLIPSE_DS_COMPANION
+++	if (!(eclipse_ds_hud_hidden() & ECLIPSE_DS_HUD_COINS))
+++		manager->createEmitter(position, 0x1FC, nullptr, nullptr);
+++#else
++ 	manager->createEmitter(position, 0x1FC, nullptr, nullptr);
+++#endif
++ }
++ 
++ // fabricated
++@@ -2502,7 +2511,12 @@
++ 	JGeometry::TVec3<f32> position(bounds.x1 + bounds.getWidth() * 0.5f,
++ 	                               bounds.y1 + bounds.getHeight() * 0.5f, 0.0f);
++ 	JPAEmitterManager* manager = gpEmitterManager4D2;
+++#ifdef ECLIPSE_DS_COMPANION
+++	if (!(eclipse_ds_hud_hidden() & ECLIPSE_DS_HUD_SHINES))
+++		manager->createEmitter(position, 0x1FC, nullptr, nullptr);
+++#else
++ 	manager->createEmitter(position, 0x1FC, nullptr, nullptr);
+++#endif
++ }
++ 
++ // TODO: frame 0x50 short, instructions exact. The getWhite()/mWhite temps sit
++@@ -2742,8 +2756,14 @@
++ 			position.x = bounds.x1 + bounds.getWidth() * 0.5f;
++ 			position.y = bounds.y1 + bounds.getHeight() * 0.5f;
++ 			position.z = 0.0f;
+++#ifdef ECLIPSE_DS_COMPANION
+++			if (!(eclipse_ds_hud_hidden() & ECLIPSE_DS_HUD_BLUE_COINS))
+++				gpEmitterManager4D2->createEmitter(position, 0x1FC, nullptr,
+++				                                   nullptr);
+++#else
++ 			gpEmitterManager4D2->createEmitter(position, 0x1FC, nullptr,
++ 			                                   nullptr);
+++#endif
++ 
++ 			if (blueCoins % 10 == 0) {
++ 				bounds   = unk154[0]->getPane()->getGlobalBounds();
++@@ -2751,7 +2771,12 @@
++ 				position.y = bounds.y1 + bounds.getHeight() * 0.5f;
++ 				position.z = 0.0f;
++ 				JPAEmitterManager* manager = gpEmitterManager4D2;
+++#ifdef ECLIPSE_DS_COMPANION
+++				if (!(eclipse_ds_hud_hidden() & ECLIPSE_DS_HUD_BLUE_COINS))
+++					manager->createEmitter(position, 0x1FC, nullptr, nullptr);
+++#else
++ 				manager->createEmitter(position, 0x1FC, nullptr, nullptr);
+++#endif
++ 			}
++ 		} else {
++ 			startAppearStar();
++@@ -4416,7 +4441,12 @@
++ 			JGeometry::TVec3<f32> position;
++ 			position.set(bounds.x1 + bounds.getWidth() * 0.5f,
++ 			             bounds.y1 + bounds.getHeight() * 0.5f, 0.0f);
+++#ifdef ECLIPSE_DS_COMPANION
+++			if (!(eclipse_ds_hud_hidden() & ECLIPSE_DS_HUD_RED_COINS))
+++				manager->createEmitter(position, 0x1FC, nullptr, nullptr);
+++#else
++ 			manager->createEmitter(position, 0x1FC, nullptr, nullptr);
+++#endif
++ 		}
++ 		console->unk444 = redCoins;
++ 	}
++@@ -4840,7 +4870,12 @@
++ 	graphics->setScissor(graphics->mViewportRect);
++ 	graph.setup2D();
++ 
+++#ifdef ECLIPSE_DS_COMPANION
+++	if (gpMarioOriginal->mYoshi->onYoshi()
+++	    && !(eclipse_ds_hud_hidden() & ECLIPSE_DS_HUD_WATER)) {
+++#else
++ 	if (gpMarioOriginal->mYoshi->onYoshi()) {
+++#endif
++ 		switch (gpModelWaterManager->unk5D5F) {
++ 		case 1:
++ 			console->drawJuice(graph, (console->unkA2.r << 24)
++@@ -4901,6 +4936,13 @@
++ 	if (flags & 2)
++ 		updateBalloon(this);
++ 
++-	if (flags & 8)
+++	if (flags & 8) {
+++#ifdef ECLIPSE_DS_COMPANION
+++		eclipse_ds_hud_draw(this, 0);
+++#endif
++ 		drawConsole(this, graphics);
+++#ifdef ECLIPSE_DS_COMPANION
+++		eclipse_ds_hud_draw(this, 1);
+++#endif
+++	}
++ }

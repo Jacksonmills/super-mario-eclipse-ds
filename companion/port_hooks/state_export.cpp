@@ -400,10 +400,16 @@ static float readFadeAlpha(const TApplication* app) {
 }  // namespace
 
 void eclipse_ds_game_frame(TApplication* app) {
+    static bool sHudInitialized = false;
     static bool sLoggedFirstSnapshot = false;
     static bool sLoggedInStage = false;
     static uint32_t sFrameCounter = 0;
     ++sFrameCounter;
+
+    if (!sHudInitialized) {
+        sHudInitialized = true;
+        eclipse_ds_hud_init();
+    }
 
     // Extract disc font and HUD icons lazily as soon as archives mount (every 15 frames if missing).
     if ((sFrameCounter % 15u) == 1u) {
@@ -527,25 +533,31 @@ void eclipse_ds_game_frame(TApplication* app) {
         }
     }
 
+    // Drain any queued companion commands safely on the game thread before publishing
+    // this frame's snapshot so both screens reflect mode changes on the exact same frame.
+    uint8_t cmdType = 0;
+    int32_t cmdArg = 0;
+    while (eclipse_ds_pop_command_raw(&cmdType, &cmdArg)) {
+        if (eclipse_ds_apply_hud_command_raw(cmdType, cmdArg)) {
+            fprintf(stderr, "[eclipse-ds] top HUD mode -> %s (effective=%s)\n",
+                    cmdArg == 0 ? "CleanTop" : "ClassicTop",
+                    eclipse_ds_get_effective_top_hud() == 0 ? "CleanTop" : "ClassicTop");
+        }
+    }
+
     eclipse_ds_publish_snapshot_raw(&raw);
 
     if (!sLoggedFirstSnapshot) {
         sLoggedFirstSnapshot = true;
-        fprintf(stderr, "[eclipse-ds] live snapshot active: phase=%u shines=%u/240 blue=%u/420 stage=%s\n",
+        fprintf(stderr, "[eclipse-ds] live snapshot active: phase=%u shines=%u/240 blue=%u/420 stage=%s hud=%s\n",
                 (unsigned)raw.phase, (unsigned)raw.totalShines, (unsigned)raw.totalBlueCoins,
-                raw.stageName[0] ? raw.stageName : "<boot>");
+                raw.stageName[0] ? raw.stageName : "<boot>",
+                eclipse_ds_get_effective_top_hud() == 0 ? "clean" : "classic");
     } else if (!sLoggedInStage && raw.phase == ECLIPSE_DS_PHASE_IN_STAGE) {
         sLoggedInStage = true;
-        fprintf(stderr, "[eclipse-ds] in-stage snapshot: stage=%s ep=%u hp=%d lives=%d coins=%d shines=%u/240 blue=%u/420\n",
+        fprintf(stderr, "[eclipse-ds] in-stage snapshot: stage=%s ep=%u hp=%d lives=%d coins=%d shines=%u/240 blue=%u/420 hud=%s\n",
                 raw.stageName, (unsigned)raw.episodeId, (int)raw.health, (int)raw.lives,
-                (int)raw.coins, (unsigned)raw.totalShines, (unsigned)raw.totalBlueCoins);
-    }
-
-    // Drain any queued companion commands safely at the top of the game frame.
-    uint8_t cmdType = 0;
-    int32_t cmdArg = 0;
-    while (eclipse_ds_pop_command_raw(&cmdType, &cmdArg)) {
-        (void)cmdType;
-        (void)cmdArg;
+                (int)raw.coins, (unsigned)raw.totalShines, (unsigned)raw.totalBlueCoins,
+                eclipse_ds_get_effective_top_hud() == 0 ? "clean" : "classic");
     }
 }
