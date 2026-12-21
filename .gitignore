@@ -14,10 +14,20 @@
 *.gci
 *.GCI
 *.raw
+*.sav
+*.bti
+*.szs
+*.bmg
+*.thp
+*.aw
+*.arc
 card-a/
 card-b/
 rom/
 mods/
+extracted/
+baked_maps/
+custom_maps/
 
 # Local scratch & agent working notes
 .scratch/
@@ -28,6 +38,8 @@ build-*/
 dist/
 out/
 .gradle/
+.cxx/
+app/.cxx/
 app/build/
 sms-port/build/
 *.apk

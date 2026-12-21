@@ -1,0 +1,96 @@
+plugins { id 'com.android.application' }
+
+def portRoot = file(providers.gradleProperty('smsPortRoot').getOrElse('../sms-port'))
+def stagedPortRoot = file(providers.gradleProperty('smsStagedPortRoot').getOrElse("${portRoot}"))
+def companionDir = file('../companion')
+def sdlRoot = file(providers.gradleProperty('smsSdlRoot').getOrElse("${portRoot}/build/deps/SDL2-2.32.10"))
+def androidVersion = providers.gradleProperty('smsAndroidVersion').get()
+def versionParts = androidVersion.tokenize('.').collect { it as int }
+def previewBuild = providers.gradleProperty('smsAndroidPreview').getOrElse('0').toInteger()
+if (previewBuild < 0 || previewBuild > 99)
+    throw new GradleException('smsAndroidPreview must be between 0 and 99')
+def sourceRevision = { File root ->
+    if (!new File(root, '.git').exists()) return 'unknown'
+    def revision = providers.exec {
+        workingDir root
+        commandLine 'git', 'rev-parse', '--short=8', 'HEAD'
+        ignoreExitValue true
+    }.standardOutput.asText.get().trim()
+    if (!revision) return 'unknown'
+    def dirty = providers.exec {
+        workingDir root
+        commandLine 'git', 'diff', '--quiet', 'HEAD', '--'
+        ignoreExitValue true
+    }.result.get().exitValue != 0
+    return revision + (dirty ? '-modified' : '')
+}
+// The HD texture extras release the game pins, which the launcher downloads.
+def textureExtras = new groovy.json.JsonSlurper().parse(new File(portRoot, 'tools/mods/texture-extras.json'))
+// The language packs the game plays, which the launcher downloads when one is chosen.
+def languagePacks = new groovy.json.JsonSlurper().parse(new File(portRoot, 'tools/mods/language-packs.json'))
+def languageCodes = languagePacks.languages.keySet().sort()
+def javaArray = { values -> '{' + values.join(', ') + '}' }
+def launcherRevision = sourceRevision(file('..'))
+def gameRevision = sourceRevision(portRoot)
+
+android {
+    namespace 'dev.eclipseds.android'
+    compileSdk 35
+    ndkVersion '28.2.13676358'
+    defaultConfig {
+        applicationId 'dev.eclipseds.android'
+        minSdk 29
+        targetSdk 35
+        versionCode versionParts[0] * 1000000 + versionParts[1] * 10000 + versionParts[2] * 100 + previewBuild
+        versionName androidVersion + (previewBuild ? "-preview.${previewBuild}" : '')
+        buildConfigField 'boolean', 'ECLIPSE', 'true'
+        buildConfigField 'String', 'LAUNCHER_REVISION', groovy.json.JsonOutput.toJson(launcherRevision)
+        buildConfigField 'String', 'GAME_REVISION', groovy.json.JsonOutput.toJson(gameRevision)
+        ['name', 'url', 'file', 'md5'].each { key ->
+            buildConfigField 'String', "TEXTURE_EXTRAS_${key.toUpperCase()}", groovy.json.JsonOutput.toJson(textureExtras[key] as String)
+        }
+        buildConfigField 'long', 'TEXTURE_EXTRAS_SIZE', "${textureExtras.size as long}L"
+        buildConfigField 'String', 'LANGUAGE_RELEASE', groovy.json.JsonOutput.toJson(languagePacks.name as String)
+        buildConfigField 'String[]', 'LANGUAGE_CODES', javaArray(languageCodes.collect { groovy.json.JsonOutput.toJson(it as String) })
+        ['name', 'url', 'file', 'md5'].each { key ->
+            buildConfigField 'String[]', "LANGUAGE_${key.toUpperCase()}S",
+                javaArray(languageCodes.collect { groovy.json.JsonOutput.toJson(languagePacks.languages[it][key] as String) })
+        }
+        buildConfigField 'long[]', 'LANGUAGE_SIZES', javaArray(languageCodes.collect { "${languagePacks.languages[it].size as long}L" })
+        // Eclipse's 7z archive uses a 256 MB LZMA2 dictionary.
+        manifestPlaceholders = [appLabel: 'Super Mario Eclipse DS', largeHeap: 'true']
+        ndk { abiFilters 'arm64-v8a' }
+        externalNativeBuild {
+            cmake {
+                arguments '-DSMS_ARCH=64', '-DSMS_ECLIPSE=ON', '-DSMS_GX_BUILD_TESTS=OFF',
+                    "-DSMS_SDL2_SOURCE=${sdlRoot}", '-DSMS_BUNDLE_DISC=',
+                    "-DSMS_PORT_ROOT=${stagedPortRoot}",
+                    "-DECLIPSE_DS_COMPANION_DIR=${companionDir}"
+                if (providers.gradleProperty('smsEclipseSrcDir').isPresent()) {
+                    arguments "-DSMS_ECLIPSE_SRC_DIR=${file(providers.gradleProperty('smsEclipseSrcDir').get())}"
+                }
+                targets 'sms', 'smsbootstrap', 'SDL2', 'eclipse_ds_companion', 'sms_abi_check'
+            }
+        }
+    }
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
+    sourceSets {
+        main {
+            java.srcDirs += "${sdlRoot}/android-project/app/src/main/java"
+        }
+    }
+    buildFeatures { buildConfig true }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    packaging { jniLibs { useLegacyPackaging true } }
+    buildTypes {
+        debug {
+            externalNativeBuild { cmake { arguments '-DSMS_GX_BUILD_TESTS=ON'; targets 'gx_selftest' } }
+        }
+        release { minifyEnabled false }
+    }
+}
+dependencies {
+    // Unpacks the UHD texture pack's 7z release (LZMA2) in the launcher.
+    implementation 'org.apache.commons:commons-compress:1.27.1'
+    implementation 'org.tukaani:xz:1.10'
+}
