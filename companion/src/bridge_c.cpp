@@ -2,19 +2,70 @@
 #include "eclipse_ds/bridge.h"
 #include "eclipse_ds/disc_assets.h"
 #include "eclipse_ds/hud_mode.h"
+#include "eclipse_ds/map_baker.h"
 #include "eclipse_ds/quick_deck.h"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
+#include <string>
+#include <vector>
 
 namespace {
+
 std::mutex g_hudCtrlMutex;
+std::atomic<bool> s_runtimeReady{false};
+
+void resolveEffectiveMapDirectories(std::string& outCustomDir, std::string& outCacheDir) {
+    namespace fs = std::filesystem;
+    const eclipse_ds::StageMapStore& store = eclipse_ds::globalStageMapStore();
+    outCustomDir = store.customMapsDir();
+    outCacheDir = store.cacheRootDir();
+
+    if (outCustomDir.empty()) {
+        if (const char* envCustom = std::getenv("SMS_CUSTOM_MAPS_DIR"); envCustom && envCustom[0]) {
+            outCustomDir = envCustom;
+        } else if (const char* saveDir = std::getenv("SMS_SAVE_DIR"); saveDir && saveDir[0]) {
+            const fs::path p(saveDir);
+            outCustomDir = ((p.has_parent_path() ? p.parent_path() : p) / "custom_maps").string();
+        } else if (const char* xdgData = std::getenv("XDG_DATA_HOME"); xdgData && xdgData[0]) {
+            outCustomDir = (fs::path(xdgData) / "eclipse-ds" / "custom_maps").string();
+        } else if (const char* home = std::getenv("HOME"); home && home[0]) {
+            outCustomDir = (fs::path(home) / ".local" / "share" / "eclipse-ds" / "custom_maps").string();
+        }
+    }
+
+    if (outCacheDir.empty()) {
+        if (const char* envCache = std::getenv("SMS_MAP_CACHE_DIR"); envCache && envCache[0]) {
+            outCacheDir = envCache;
+        } else if (const char* saveDir = std::getenv("SMS_SAVE_DIR"); saveDir && saveDir[0]) {
+            const fs::path p(saveDir);
+            outCacheDir = ((p.has_parent_path() ? p.parent_path() : p) / "baked_maps").string();
+        } else if (const char* xdgCache = std::getenv("XDG_CACHE_HOME"); xdgCache && xdgCache[0]) {
+            outCacheDir = (fs::path(xdgCache) / "eclipse-ds" / "baked_maps").string();
+        } else if (const char* home = std::getenv("HOME"); home && home[0]) {
+            outCacheDir = (fs::path(home) / ".cache" / "eclipse-ds" / "baked_maps").string();
+        }
+    }
+}
+
 }  // namespace
 
 extern "C" {
 
+void eclipse_ds_mark_runtime_ready(void) {
+    s_runtimeReady.store(true, std::memory_order_release);
+}
+
+int eclipse_ds_is_runtime_ready(void) {
+    return s_runtimeReady.load(std::memory_order_acquire) ? 1 : 0;
+}
+
 void eclipse_ds_publish_snapshot_raw(const struct EclipseDsSnapshotRaw* raw) {
+    eclipse_ds_mark_runtime_ready();
     if (!raw) {
         return;
     }
@@ -302,6 +353,92 @@ void eclipse_ds_submit_slot_info_raw(int slotIndex,
         info.thumbnail.rgba.assign(thumbRgba, thumbRgba + bytes);
     }
     eclipse_ds::globalQuickDeckSlots().setSlot(slotIndex, info);
+}
+
+void eclipse_ds_set_map_directories(const char* customMapsDir, const char* cacheRootDir) {
+    eclipse_ds::globalStageMapStore().setDirectories(
+        customMapsDir ? std::string(customMapsDir) : std::string(),
+        cacheRootDir ? std::string(cacheRootDir) : std::string());
+}
+
+int eclipse_ds_has_stage_map(const char* discHash, const char* stageKey) {
+    if (!stageKey || !stageKey[0]) {
+        return 0;
+    }
+    return eclipse_ds::globalStageMapStore().hasStage(
+        discHash ? std::string(discHash) : std::string(),
+        std::string(stageKey)) ? 1 : 0;
+}
+
+int eclipse_ds_build_stage_key(uint8_t stageId,
+                               const char* sceneName,
+                               uint64_t collisionHash,
+                               char* outKey,
+                               uint32_t outCap) {
+    if (!outKey || outCap == 0) {
+        return 0;
+    }
+    const std::string key = eclipse_ds::buildStageKey(stageId, sceneName, collisionHash);
+    const size_t copyLen = std::min<size_t>(key.size(), static_cast<size_t>(outCap - 1u));
+    if (copyLen > 0) {
+        std::memcpy(outKey, key.data(), copyLen);
+    }
+    outKey[copyLen] = '\0';
+    return static_cast<int>(copyLen);
+}
+
+int eclipse_ds_submit_stage_collision(const char* discHash,
+                                      const char* stageKey,
+                                      const struct EclipseDsMapTriangleRaw* tris,
+                                      uint32_t triCount,
+                                      uint32_t resolution) {
+    if (!stageKey || !stageKey[0]) {
+        return ECLIPSE_DS_MAP_SOURCE_FAILED;
+    }
+    std::string customDir;
+    std::string cacheDir;
+    resolveEffectiveMapDirectories(customDir, cacheDir);
+
+    std::vector<eclipse_ds::MapTriangle> converted;
+    if (tris && triCount > 0) {
+        converted.resize(triCount);
+        for (uint32_t i = 0; i < triCount; ++i) {
+            for (int k = 0; k < 3; ++k) {
+                converted[i].v0[k] = tris[i].v0[k];
+                converted[i].v1[k] = tris[i].v1[k];
+                converted[i].v2[k] = tris[i].v2[k];
+            }
+            converted[i].surfaceType = tris[i].surfaceType;
+            converted[i].isGoop = tris[i].isGoop != 0;
+        }
+    }
+
+    eclipse_ds::BakedStageMap baked{};
+    const uint32_t res = (resolution >= 16 && resolution <= 2048)
+        ? resolution
+        : eclipse_ds::kDefaultMapResolution;
+    if (!eclipse_ds::loadOrBakeStageMap(customDir,
+                                        cacheDir,
+                                        discHash ? std::string(discHash) : std::string(),
+                                        std::string(stageKey),
+                                        converted.empty() ? nullptr : converted.data(),
+                                        converted.size(),
+                                        res,
+                                        baked)) {
+        return ECLIPSE_DS_MAP_SOURCE_FAILED;
+    }
+    eclipse_ds::globalStageMapStore().setActiveMap(baked);
+    if (baked.fromCustomOverride) {
+        return ECLIPSE_DS_MAP_SOURCE_CUSTOM;
+    }
+    if (baked.fromCache) {
+        return ECLIPSE_DS_MAP_SOURCE_CACHE;
+    }
+    return ECLIPSE_DS_MAP_SOURCE_BAKED;
+}
+
+void eclipse_ds_clear_stage_map(void) {
+    eclipse_ds::globalStageMapStore().clear();
 }
 
 }  // extern "C"

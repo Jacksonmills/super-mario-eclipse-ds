@@ -79,7 +79,7 @@ public class LauncherActivity extends Activity {
     private LinearLayout titleLine;
     private TextView rowDetail;
     private Switch hdSwitch;
-    private TextView hdBadge, hdDetail, hdButton, discDetail, discButton, xdeltaDetail, xdeltaButton, languageDetail;
+    private TextView hdBadge, hdDetail, hdButton, discDetail, discButton, xdeltaDetail, xdeltaButton, languageDetail, screenSetupDetail;
     private ProgressBar hdBar;
 
     @Override public void onCreate(Bundle state) {
@@ -595,6 +595,12 @@ public class LauncherActivity extends Activity {
     }
     private View graphicsPage() {
         LinearLayout page = pageColumn();
+        LinearLayout screens = section(page, "Dual screen");
+        actionRow(screens, "Screen setup", "", "Configure",
+            () -> startActivity(new Intent(this, ScreenSetupActivity.class)));
+        screenSetupDetail = rowDetail;
+        screenSetupDetail.setVisibility(View.VISIBLE);
+        refreshScreenSetupSummary();
         LinearLayout picture = section(page, null);
         choiceRow(picture, "Picture sharpness", "Sharper settings render the game at a higher resolution and need more of the graphics chip.",
             "resolution", new String[]{"1", "2", "3", "4"}, new String[]{"1×", "2×", "3×", "4×"}, "1");
@@ -728,9 +734,39 @@ public class LauncherActivity extends Activity {
             if (BuildConfig.DEBUG && getIntent().hasExtra("testEnvironment"))
                 launch.putExtra("testEnvironment", getIntent().getStringArrayExtra("testEnvironment"));
             if (BuildConfig.DEBUG) launch.putExtra("gxSelftest", getIntent().getBooleanExtra("gxSelftest", false));
-            startActivity(launch);
+            startGameOnPreferredDisplay(launch);
         }
         catch (IOException e) { notice(e.getMessage()); }
+    }
+    private void startGameOnPreferredDisplay(Intent launch) {
+        android.hardware.display.DisplayManager dm = getSystemService(android.hardware.display.DisplayManager.class);
+        ScreenSetupStore.Config cfg = ScreenSetupStore.load(new File(root, ScreenSetupStore.FILE_NAME));
+        DisplayResolver.Resolution resolved = DisplayResolver.resolveForLaunch(
+            ScreenSetupActivity.queryDisplays(dm), cfg);
+        int localDisplayId = ScreenSetupActivity.currentDisplayId(this);
+        if (resolved.dualScreenActive && resolved.gameDisplayId >= 0 && resolved.gameDisplayId != localDisplayId) {
+            try {
+                android.app.ActivityOptions opts = android.app.ActivityOptions.makeBasic();
+                opts.setLaunchDisplayId(resolved.gameDisplayId);
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(launch, opts.toBundle());
+                return;
+            } catch (RuntimeException ignored) {
+                // Fall back to default launch display if OEM restricts setLaunchDisplayId.
+            }
+        }
+        startActivity(launch);
+    }
+    private void refreshScreenSetupSummary() {
+        if (screenSetupDetail == null) return;
+        ScreenSetupStore.Config cfg = ScreenSetupStore.load(new File(root, ScreenSetupStore.FILE_NAME));
+        android.hardware.display.DisplayManager dm = getSystemService(android.hardware.display.DisplayManager.class);
+        List<DisplayResolver.DisplayInfo> displays = ScreenSetupActivity.queryDisplays(dm);
+        DisplayResolver.Resolution resolved = DisplayResolver.resolveForLaunch(displays, cfg);
+        String active = resolved.dualScreenActive
+            ? "Dual-screen ready (Game #" + resolved.gameDisplayId + ", Companion #" + resolved.companionDisplayId + ")"
+            : "Single-screen mode (Classic Top HUD fallback)";
+        screenSetupDetail.setText(cfg.summary() + " · " + active);
     }
     /** Downloads the chosen language's pack, then starts the game in it. */
     private void installLanguage(LanguagePack pack) {
@@ -772,6 +808,7 @@ public class LauncherActivity extends Activity {
         try (FileOutputStream out = new FileOutputStream(new File(game, "settings.txt"))) { out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
     }
     private void refresh() {
+        refreshScreenSetupSummary();
         boolean ready = discImporter.isReady();
         boolean needsPatch = BuildConfig.ECLIPSE && discImporter.needsPatch();
         long size = ready ? disc.length() / 1048576 : 0;

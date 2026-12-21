@@ -20,6 +20,9 @@
         <activity android:name=".ControllerConfigActivity" android:exported="false" android:screenOrientation="userLandscape"
             android:enableOnBackInvokedCallback="true"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|density|navigation" />
+        <activity android:name=".ScreenSetupActivity" android:exported="false" android:screenOrientation="userLandscape"
+            android:enableOnBackInvokedCallback="true"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|density|navigation" />
         <activity android:name=".GameActivity" android:exported="false" android:process=":game"
             android:enableOnBackInvokedCallback="true"
             android:screenOrientation="userLandscape" android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|navigation|density"

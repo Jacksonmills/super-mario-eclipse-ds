@@ -1,6 +1,8 @@
 plugins { id 'com.android.application' }
 
 def portRoot = file(providers.gradleProperty('smsPortRoot').getOrElse('../sms-port'))
+def stagedPortRoot = file(providers.gradleProperty('smsStagedPortRoot').getOrElse("${portRoot}"))
+def companionDir = file('../companion')
 def sdlRoot = file(providers.gradleProperty('smsSdlRoot').getOrElse("${portRoot}/build/deps/SDL2-2.32.10"))
 def androidVersion = providers.gradleProperty('smsAndroidVersion').get()
 def versionParts = androidVersion.tokenize('.').collect { it as int }
@@ -60,15 +62,18 @@ android {
         ndk { abiFilters 'arm64-v8a' }
         externalNativeBuild {
             cmake {
-                arguments '-DSMS_ARCH=64', '-DSMS_ECLIPSE=ON', '-DSMS_GX_BUILD_TESTS=OFF', "-DSMS_SDL2_SOURCE=${sdlRoot}", '-DSMS_BUNDLE_DISC='
+                arguments '-DSMS_ARCH=64', '-DSMS_ECLIPSE=ON', '-DSMS_GX_BUILD_TESTS=OFF',
+                    "-DSMS_SDL2_SOURCE=${sdlRoot}", '-DSMS_BUNDLE_DISC=',
+                    "-DSMS_PORT_ROOT=${stagedPortRoot}",
+                    "-DECLIPSE_DS_COMPANION_DIR=${companionDir}"
                 if (providers.gradleProperty('smsEclipseSrcDir').isPresent()) {
                     arguments "-DSMS_ECLIPSE_SRC_DIR=${file(providers.gradleProperty('smsEclipseSrcDir').get())}"
                 }
-                targets 'sms', 'smsbootstrap', 'SDL2', 'sms_abi_check'
+                targets 'sms', 'smsbootstrap', 'SDL2', 'eclipse_ds_companion', 'sms_abi_check'
             }
         }
     }
-    externalNativeBuild { cmake { path "${portRoot}/CMakeLists.txt"; version '3.22.1' } }
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt'; version '3.22.1' } }
     sourceSets {
         main {
             java.srcDirs += "${sdlRoot}/android-project/app/src/main/java"

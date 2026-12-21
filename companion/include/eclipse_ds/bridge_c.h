@@ -124,6 +124,10 @@ int eclipse_ds_pop_command_raw(uint8_t* outType, int32_t* outArg0);
 int eclipse_ds_is_secondary_display_active(void);
 uint8_t eclipse_ds_get_effective_top_hud(void);
 
+/* Signals that the game's 32-bit compatibility arena & MEM1 are reserved (Android EGL ordering). */
+void eclipse_ds_mark_runtime_ready(void);
+int eclipse_ds_is_runtime_ready(void);
+
 /* Persistent Clean Top / Classic Top HUD mode control across C/C++ game seam. */
 void eclipse_ds_hud_init(void);
 void eclipse_ds_hud_init_with_path(const char* configPath);
@@ -185,6 +189,37 @@ void eclipse_ds_submit_slot_info_raw(int slotIndex,
                                      uint32_t thumbW,
                                      uint32_t thumbH,
                                      const uint8_t* thumbRgba);
+
+/* Offline stage map baker C ABI (callable from gnu++03 game thread). */
+enum {
+    ECLIPSE_DS_MAP_SOURCE_FAILED = 0,
+    ECLIPSE_DS_MAP_SOURCE_BAKED = 1,
+    ECLIPSE_DS_MAP_SOURCE_CACHE = 2,
+    ECLIPSE_DS_MAP_SOURCE_CUSTOM = 3
+};
+
+struct EclipseDsMapTriangleRaw {
+    float v0[3];
+    float v1[3];
+    float v2[3];
+    uint16_t surfaceType;
+    uint8_t isGoop;
+    uint8_t pad;
+};
+
+void eclipse_ds_set_map_directories(const char* customMapsDir, const char* cacheRootDir);
+int eclipse_ds_has_stage_map(const char* discHash, const char* stageKey);
+int eclipse_ds_build_stage_key(uint8_t stageId,
+                               const char* sceneName,
+                               uint64_t collisionHash,
+                               char* outKey,
+                               uint32_t outCap);
+int eclipse_ds_submit_stage_collision(const char* discHash,
+                                      const char* stageKey,
+                                      const struct EclipseDsMapTriangleRaw* tris,
+                                      uint32_t triCount,
+                                      uint32_t resolution);
+void eclipse_ds_clear_stage_map(void);
 
 #ifdef __cplusplus
 }

@@ -1,17 +1,27 @@
 cmake_minimum_required(VERSION 3.16)
 project(eclipse_ds_companion CXX)
 
-add_library(eclipse_ds_companion STATIC
+option(ECLIPSE_DS_COMPANION_SHARED "Build companion library as a shared library (Android)" OFF)
+
+set(_companion_lib_type STATIC)
+if(ECLIPSE_DS_COMPANION_SHARED)
+  set(_companion_lib_type SHARED)
+endif()
+
+add_library(eclipse_ds_companion ${_companion_lib_type}
   src/bridge.cpp
   src/bridge_c.cpp
   src/context_state.cpp
   src/disc_assets.cpp
   src/hud_mode.cpp
+  src/map_baker.cpp
   src/tracker_data.cpp
   src/ui_context_views.cpp
   src/ui_hud_strip.cpp
+  src/ui_map_tab.cpp
   src/ui_tracker_tab.cpp
   src/ui_deck_tab.cpp
+  src/input_gestures.cpp
   src/renderer_gl.cpp
   port_hooks/file_select_export.cpp
 )

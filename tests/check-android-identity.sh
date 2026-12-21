@@ -28,7 +28,7 @@ leftover=$(grep -rn --exclude="check-android-identity.sh" "dev\.chasem\.smslaunc
 [[ -z "$leftover" ]] || fail "Leftover dev.chasem.smslauncher references found:\n$leftover"
 
 # 4. Rebranded Java sources exist under dev/eclipseds/android
-for cls in LauncherActivity GameActivity EclipseDisc DiscImage DiscImporter SaveManager AppStorage Vcdiff ControllerMapping TexturePackLayout LanguagePack InputMonitorLog UpdateCheck BuildInfo; do
+for cls in LauncherActivity GameActivity ScreenSetupActivity CompanionPresentation CompanionNative DisplayResolver ScreenSetupStore EclipseDisc DiscImage DiscImporter SaveManager AppStorage Vcdiff ControllerMapping TexturePackLayout LanguagePack InputMonitorLog UpdateCheck BuildInfo; do
   [[ -f "app/src/main/java/dev/eclipseds/android/${cls}.java" ]] || fail "Missing rebranded Java class: ${cls}.java"
 done
 [[ ! -d "app/src/main/java/dev/chasem" ]] || fail "Old package directory app/src/main/java/dev/chasem still exists"
@@ -38,6 +38,7 @@ for script in \
   tests/check-vcdiff.sh \
   tests/check-disc-import.sh \
   tests/check-gci-saves.sh \
+  tests/check-screen-setup.sh \
   tests/check-controller-mapping.sh \
   tests/check-input-monitor.sh \
   tests/check-texture-pack.sh \
@@ -47,4 +48,4 @@ for script in \
   bash "$script" || fail "Host test failed: $script"
 done
 
-echo "PASS: Android identity, branding, isolation, and all 8 pure-Java host tests passed"
+echo "PASS: Android identity, branding, isolation, and all 9 pure-Java host tests passed"

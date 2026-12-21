@@ -4,6 +4,7 @@
 #include "state_export.h"
 #include "command_exec.h"
 #include "file_select_export.h"
+#include "map_export.h"
 #include "eclipse_ds/bridge_c.h"
 
 #include <GC2D/ExPane.hpp>
@@ -504,7 +505,13 @@ void eclipse_ds_game_frame(TApplication* app) {
         }
     }
 
-    if (gpMarDirector && gpMarDirector->getConsole()) {
+    const bool stageReady = (app != 0 &&
+                             app->mAppState == TApplication::APP_STATE_GAMEPLAY &&
+                             gpMarDirector != 0 &&
+                             gpMarDirector->mState != TMarDirector::STATE_UNK0 &&
+                             gpMarDirector->mState != TMarDirector::STATE_UNK1);
+
+    if (stageReady && gpMarDirector->getConsole()) {
         TGCConsole2* console = gpMarDirector->getConsole();
         if (console->unk428 && console->unk428->getPane() && console->unk428->getPane()->isVisible()) {
             raw.redCoinsActive = 1;
@@ -514,7 +521,8 @@ void eclipse_ds_game_frame(TApplication* app) {
         raw.redCoinsActive = 1;
     }
 
-    if (TMario* m = gpMarioOriginal) {
+    if (stageReady && gpMarioOriginal) {
+        TMario* m = gpMarioOriginal;
         raw.playerX = m->mPosition.x;
         raw.playerY = m->mPosition.y;
         raw.playerZ = m->mPosition.z;
@@ -545,6 +553,13 @@ void eclipse_ds_game_frame(TApplication* app) {
         eclipse_ds_exec_game_command(app, cmdType, cmdArg);
     }
 
+    if (stageReady) {
+        eclipse_ds_export_stage_map_and_pins(app, &raw);
+    } else if (raw.phase == ECLIPSE_DS_PHASE_BOOT ||
+               raw.phase == ECLIPSE_DS_PHASE_TITLE ||
+               raw.phase == ECLIPSE_DS_PHASE_FILE_SELECT) {
+        eclipse_ds_clear_stage_map();
+    }
     eclipse_ds_publish_snapshot_raw(&raw);
 
     if (!sLoggedFirstSnapshot) {
