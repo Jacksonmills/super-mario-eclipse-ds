@@ -277,13 +277,16 @@ static void rebuildStageMapIfChanged(TApplication* app, const struct EclipseDsSn
             }
         }
 
-        // Hash quantized vertices & surface type so identical stage geometry shares cache across episodes.
-        int32_t q[10];
-        q[0] = (int32_t)p1.x; q[1] = (int32_t)p1.y; q[2] = (int32_t)p1.z;
-        q[3] = (int32_t)p2.x; q[4] = (int32_t)p2.y; q[5] = (int32_t)p2.z;
-        q[6] = (int32_t)p3.x; q[7] = (int32_t)p3.y; q[8] = (int32_t)p3.z;
-        q[9] = (int32_t)cd.mBGType;
-        colHash = fnv1aUpdate(colHash, q, sizeof(q));
+        // Hash only static map geometry (getActor() == 0) so moving platforms/objects
+        // never perturb the stage cache key across boots or frames.
+        if (cd.getActor() == 0) {
+            int32_t q[10];
+            q[0] = (int32_t)p1.x; q[1] = (int32_t)p1.y; q[2] = (int32_t)p1.z;
+            q[3] = (int32_t)p2.x; q[4] = (int32_t)p2.y; q[5] = (int32_t)p2.z;
+            q[6] = (int32_t)p3.x; q[7] = (int32_t)p3.y; q[8] = (int32_t)p3.z;
+            q[9] = (int32_t)cd.mBGType;
+            colHash = fnv1aUpdate(colHash, q, sizeof(q));
+        }
     }
 
     sCachedExitCount = 0;
@@ -393,7 +396,10 @@ static void exportStagePins(struct EclipseDsSnapshotRaw* raw) {
 }  // namespace
 
 void eclipse_ds_export_stage_map_and_pins(TApplication* app, struct EclipseDsSnapshotRaw* raw) {
-    if (!raw) {
+    if (!raw || !app || app->mAppState != TApplication::APP_STATE_GAMEPLAY ||
+        !gpMarDirector ||
+        gpMarDirector->mState == TMarDirector::STATE_UNK0 ||
+        gpMarDirector->mState == TMarDirector::STATE_UNK1) {
         return;
     }
     rebuildStageMapIfChanged(app, raw);
