@@ -26,8 +26,12 @@ for tool in cmake ninja python3 gcc g++ clang clang++ objcopy patch; do
   command -v "$tool" > /dev/null || { echo "Missing required build tool: $tool" >&2; exit 1; }
 done
 
-git -C "$root" submodule update --init sms-port
-git -C "$port_root" submodule update --init decomp
+if [[ -z ${SMS_PORT_ROOT:-} ]]; then
+  git -C "$root" submodule update --init sms-port
+fi
+if [[ ! -d "$port_root/decomp/src" ]]; then
+  git -C "$port_root" submodule update --init decomp
+fi
 
 mkdir -p "$build_dir"
 python3 "$root/tools/stage-sms-port.py" "$port_root" "$root/patches/sms-port" "$staged_port"
@@ -85,12 +89,12 @@ case "$mode" in
     fi
     set +e
     SMS_SAVE_DIR="$smoke_dir/card-a" SMS_SETTINGS="$smoke_dir/settings.txt" SMS_AUDIO=0 \
-      timeout --signal=INT "${secs}s" "${run_cmd[@]}" > "$log_file" 2>&1
+      timeout --kill-after=5s --signal=TERM "${secs}s" "${run_cmd[@]}" > "$log_file" 2>&1
     rc=$?
     set -e
     cat "$log_file"
-    # Exit code 124 (timeout) or 130 (SIGINT) means the game stayed alive cleanly until stopped.
-    if [[ $rc -ne 0 && $rc -ne 124 && $rc -ne 130 ]]; then
+    # Exit code 124 (timeout), 130 (SIGINT), or 143 (SIGTERM) means the game stayed alive cleanly until stopped.
+    if [[ $rc -ne 0 && $rc -ne 124 && $rc -ne 130 && $rc -ne 143 ]]; then
       echo "FAIL: Eclipse DS smoke run exited unexpectedly with code $rc" >&2
       exit 1
     fi

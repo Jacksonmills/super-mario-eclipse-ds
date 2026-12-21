@@ -293,6 +293,24 @@ void testCAbiHudBridgeIntegration() {
     CHECK(eclipse_ds_get_effective_top_hud() == static_cast<uint8_t>(eclipse_ds::TopHudMode::CleanTop));
     CHECK(eclipse_ds_get_top_hud_hidden_mask(ECLIPSE_DS_PHASE_IN_STAGE) == ECLIPSE_DS_HUD_GAMEPLAY_ALL);
 
+    // Simulate Android GameActivity.onCreate() seeding a fresh eclipse_ds.cfg with ClassicTop
+    // followed by game-thread frame 1 calling bare eclipse_ds_hud_init(): ClassicTop must NOT be overwritten.
+    const std::string freshSeedCfg = (tempRoot / "seeded_eclipse_ds.cfg").string();
+    eclipse_ds_hud_init_with_default(freshSeedCfg.c_str(),
+                                     static_cast<int32_t>(eclipse_ds::TopHudMode::ClassicTop));
+    CHECK(eclipse_ds_get_effective_top_hud() == static_cast<uint8_t>(eclipse_ds::TopHudMode::ClassicTop));
+    eclipse_ds_hud_init();
+    CHECK(eclipse_ds_get_effective_top_hud() == static_cast<uint8_t>(eclipse_ds::TopHudMode::ClassicTop));
+
+    // If the user then toggles back to CleanTop in-game, a subsequent launch with default=ClassicTop
+    // must honor the persisted eclipse_ds.cfg value (CleanTop).
+    CHECK(eclipse_ds_apply_hud_command_raw(
+              static_cast<uint8_t>(eclipse_ds::CommandType::SetTopHudMode),
+              static_cast<int32_t>(eclipse_ds::TopHudMode::CleanTop)) == 1);
+    eclipse_ds_hud_init_with_default(freshSeedCfg.c_str(),
+                                     static_cast<int32_t>(eclipse_ds::TopHudMode::ClassicTop));
+    CHECK(eclipse_ds_get_effective_top_hud() == static_cast<uint8_t>(eclipse_ds::TopHudMode::CleanTop));
+
     fs::remove_all(tempRoot, ec);
 }
 

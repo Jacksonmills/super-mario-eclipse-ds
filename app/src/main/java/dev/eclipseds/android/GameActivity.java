@@ -105,13 +105,17 @@ public class GameActivity extends SDLActivity implements DisplayManager.DisplayL
     }
 
     @Override protected String[] getArguments() {
-        File data = new File(getFilesDir(), "game");
+        AppStorage storage = new AppStorage(getFilesDir());
+        storage.ensureDirectories();
         ArrayList<String> args = new ArrayList<>();
-        args.add("--data"); args.add(data.getAbsolutePath());
+        args.add("--data"); args.add(storage.gameDir().getAbsolutePath());
         args.add("--libraries"); args.add(getApplicationInfo().nativeLibraryDir);
-        args.add("--disc"); args.add(new File(getFilesDir(), "disc/game.iso").getAbsolutePath());
-        args.add("--env"); args.add("SMS_SAVE_DIR=" + new File(getFilesDir(), "saves/card-a").getAbsolutePath());
-        args.add("--env"); args.add("SMS_SETTINGS=" + new File(data, "settings.txt").getAbsolutePath());
+        args.add("--disc"); args.add(storage.eclipseDisc().getAbsolutePath());
+        args.add("--env"); args.add("SMS_SAVE_DIR=" + storage.cardDir().getAbsolutePath());
+        args.add("--env"); args.add("SMS_SETTINGS=" + storage.settingsFile().getAbsolutePath());
+        args.add("--env"); args.add("SMS_ECLIPSE_DS_CONFIG=" + storage.companionConfigFile().getAbsolutePath());
+        args.add("--env"); args.add("SMS_CUSTOM_MAPS_DIR=" + storage.customMapsDir().getAbsolutePath());
+        args.add("--env"); args.add("SMS_MAP_CACHE_DIR=" + storage.bakedMapsDir().getAbsolutePath());
         args.add("--env"); args.add("SMS_ANDROID_CONTROLLER_MAPPINGS=" + new File(getFilesDir(), "controller-mappings.txt").getAbsolutePath());
         args.add("--env"); args.add("SMS_BINDINGS=" + new File(getFilesDir(), "controller-bindings.txt").getAbsolutePath());
         PowerManager power = getSystemService(PowerManager.class);
@@ -136,8 +140,14 @@ public class GameActivity extends SDLActivity implements DisplayManager.DisplayL
         super.onCreate(state);
         if (!mBrokenLibraries) {
             CompanionNative.markLoaded();
+            AppStorage storage = new AppStorage(getFilesDir());
+            storage.ensureDirectories();
             screenSetup = ScreenSetupStore.load(new File(getFilesDir(), ScreenSetupStore.FILE_NAME));
-            CompanionNative.nativeSetRequestedTopHudMode(
+            CompanionNative.nativeSetMapDirectories(
+                storage.customMapsDir().getAbsolutePath(),
+                storage.bakedMapsDir().getAbsolutePath());
+            CompanionNative.nativeInitHudConfig(
+                storage.companionConfigFile().getAbsolutePath(),
                 screenSetup.cleanTopHud ? CompanionNative.TOP_HUD_CLEAN : CompanionNative.TOP_HUD_CLASSIC);
             displayManager = getSystemService(DisplayManager.class);
             if (displayManager != null) {

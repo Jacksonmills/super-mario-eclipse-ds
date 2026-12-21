@@ -499,6 +499,9 @@ int eclipse_ds_exec_game_command(TApplication* app, uint8_t cmdType, int32_t arg
         fprintf(stderr, "[eclipse-ds] rejected command type=%u arg=%d (ready=%d unlocked=0x%02x expExact=%d)\n",
                 (unsigned)cmdType, (int)arg0, live.inStageReady,
                 (unsigned)live.unlockedCharMask, live.experimentalExactStates);
+    } else if (cmdType != ECLIPSE_DS_CMD_SET_TOP_HUD_MODE) {
+        fprintf(stderr, "[eclipse-ds] executed command type=%u arg=%d (stage=%u ep=%u)\n",
+                (unsigned)cmdType, (int)arg0, (unsigned)live.stageId, (unsigned)live.episodeId);
     }
     return ok;
 }

@@ -25,6 +25,7 @@ final class AppStorage {
     File bakedMapsDir() { return new File(gameCacheDir(), "baked_maps"); }
     File customMapsDir() { return new File(gameDir(), "custom_maps"); }
     File settingsFile() { return new File(gameDir(), "settings.txt"); }
+    File companionConfigFile() { return new File(gameDir(), "eclipse_ds.cfg"); }
     File gameLogFile() { return new File(gameDir(), "game.log"); }
 
     /** Non-destructively creates all persistent directories without altering existing files. */

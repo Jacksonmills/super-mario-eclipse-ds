@@ -147,6 +147,109 @@ public final class ScreenSetupStore {
         return parse(new String(buf, 0, offset, StandardCharsets.UTF_8));
     }
 
+    /**
+     * Reads top_hud_mode (clean/classic) from the shared C++ companion config file
+     * (filesDir/game/eclipse_ds.cfg). Returns null when the file or key is absent.
+     */
+    public static Boolean readCompanionTopHudClean(File companionCfg) {
+        if (companionCfg == null || !companionCfg.isFile()) return null;
+        long len = companionCfg.length();
+        if (len <= 0 || len > 65536) return null;
+        byte[] buf = new byte[(int) len];
+        int offset = 0;
+        try (FileInputStream in = new FileInputStream(companionCfg)) {
+            while (offset < buf.length) {
+                int n = in.read(buf, offset, buf.length - offset);
+                if (n <= 0) break;
+                offset += n;
+            }
+        } catch (IOException e) {
+            return null;
+        }
+        String text = new String(buf, 0, offset, StandardCharsets.UTF_8);
+        for (String raw : text.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            int eq = line.indexOf('=');
+            if (eq <= 0) continue;
+            String key = line.substring(0, eq).trim().toLowerCase(java.util.Locale.ROOT);
+            if (!"top_hud_mode".equals(key)) continue;
+            String val = line.substring(eq + 1).trim().toLowerCase(java.util.Locale.ROOT);
+            if ("clean".equals(val) || "cleantop".equals(val) || "clean_top".equals(val) || "0".equals(val)) {
+                return Boolean.TRUE;
+            }
+            if ("classic".equals(val) || "classictop".equals(val) || "classic_top".equals(val) || "1".equals(val)) {
+                return Boolean.FALSE;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Atomically updates top_hud_mode in filesDir/game/eclipse_ds.cfg while preserving
+     * any unrelated keys or comments managed by the C++ companion runtime.
+     */
+    public static void writeCompanionTopHudClean(File companionCfg, boolean cleanTop) throws IOException {
+        if (companionCfg == null) throw new IOException("Companion config path is null");
+        File parent = companionCfg.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.exists()) {
+            throw new IOException("Could not create directory: " + parent);
+        }
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        boolean replaced = false;
+        String entry = "top_hud_mode = " + (cleanTop ? "clean" : "classic");
+        if (companionCfg.isFile() && companionCfg.length() > 0 && companionCfg.length() <= 65536) {
+            byte[] buf = new byte[(int) companionCfg.length()];
+            int offset = 0;
+            try (FileInputStream in = new FileInputStream(companionCfg)) {
+                while (offset < buf.length) {
+                    int n = in.read(buf, offset, buf.length - offset);
+                    if (n <= 0) break;
+                    offset += n;
+                }
+            }
+            String existing = new String(buf, 0, offset, StandardCharsets.UTF_8);
+            for (String raw : existing.split("\\r?\\n")) {
+                String trimmed = raw.trim();
+                int eq = trimmed.indexOf('=');
+                if (!trimmed.isEmpty() && !trimmed.startsWith("#") && eq > 0
+                        && "top_hud_mode".equals(trimmed.substring(0, eq).trim().toLowerCase(java.util.Locale.ROOT))) {
+                    if (!replaced) {
+                        lines.add(entry);
+                        replaced = true;
+                    }
+                    continue;
+                }
+                lines.add(raw);
+            }
+        }
+        if (!replaced) {
+            if (lines.isEmpty()) {
+                lines.add("# Super Mario Eclipse DS companion preferences");
+            }
+            lines.add(entry);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String l : lines) {
+            sb.append(l).append('\n');
+        }
+        byte[] bytes = sb.toString().getBytes(StandardCharsets.UTF_8);
+        File tmp = new File(parent != null ? parent : new File("."), companionCfg.getName() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(bytes);
+            out.getFD().sync();
+        }
+        if (companionCfg.exists() && !tmp.renameTo(companionCfg)) {
+            if (!companionCfg.delete() || !tmp.renameTo(companionCfg)) {
+                tmp.delete();
+                throw new IOException("Could not replace companion config file: " + companionCfg);
+            }
+        } else if (!companionCfg.exists() && !tmp.renameTo(companionCfg)) {
+            tmp.delete();
+            throw new IOException("Could not write companion config file: " + companionCfg);
+        }
+    }
+
     private static int parseDisplayId(String value) {
         try {
             int parsed = Integer.parseInt(value);

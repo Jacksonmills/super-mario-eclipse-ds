@@ -158,10 +158,34 @@ uint8_t eclipse_ds_get_effective_top_hud(void) {
 void eclipse_ds_hud_init_with_path(const char* configPath) {
     std::lock_guard<std::mutex> lock(g_hudCtrlMutex);
     eclipse_ds::HudModeController& ctrl = eclipse_ds::globalHudModeController();
+    std::string resolved;
+    if (configPath && configPath[0] != '\0') {
+        resolved = std::string(configPath);
+    } else if (!ctrl.configPath().empty()) {
+        resolved = ctrl.configPath();
+    } else {
+        resolved = eclipse_ds::resolveDefaultConfigPath();
+    }
+    ctrl.loadFromDisk(resolved);
+    eclipse_ds::CompanionBridge& bridge = eclipse_ds::globalBridge();
+    ctrl.setSecondaryDisplayActive(bridge.isSecondaryDisplayActive());
+    bridge.setRequestedTopHudMode(ctrl.requestedMode());
+}
+
+void eclipse_ds_hud_init_with_default(const char* configPath, int32_t defaultMode) {
+    std::lock_guard<std::mutex> lock(g_hudCtrlMutex);
+    eclipse_ds::HudModeController& ctrl = eclipse_ds::globalHudModeController();
     const std::string resolved = (configPath && configPath[0] != '\0')
         ? std::string(configPath)
         : eclipse_ds::resolveDefaultConfigPath();
-    ctrl.loadFromDisk(resolved);
+    const bool loaded = ctrl.loadFromDisk(resolved);
+    if (!loaded) {
+        const eclipse_ds::TopHudMode seed =
+            (defaultMode == static_cast<int32_t>(eclipse_ds::TopHudMode::ClassicTop))
+                ? eclipse_ds::TopHudMode::ClassicTop
+                : eclipse_ds::TopHudMode::CleanTop;
+        ctrl.setRequestedMode(seed, true);
+    }
     eclipse_ds::CompanionBridge& bridge = eclipse_ds::globalBridge();
     ctrl.setSecondaryDisplayActive(bridge.isSecondaryDisplayActive());
     bridge.setRequestedTopHudMode(ctrl.requestedMode());

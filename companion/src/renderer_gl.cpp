@@ -124,7 +124,6 @@ constexpr Color kTabActiveBg = rgbaHex(0x222D54, 1.0f);
 constexpr Color kEclipseGold = rgbaHex(0xF8C64A, 1.0f);
 constexpr Color kEclipseAmber = rgbaHex(0xF29F3D, 1.0f);
 constexpr Color kFluddCyan = rgbaHex(0x36D7FF, 1.0f);
-constexpr Color kFluddBlue = rgbaHex(0x1C7ED6, 1.0f);
 constexpr Color kBlueCoinTint = rgbaHex(0x4DA3FF, 1.0f);
 constexpr Color kRedCoinTint = rgbaHex(0xF2545B, 1.0f);
 constexpr Color kHealthGreen = rgbaHex(0x4EE085, 1.0f);

@@ -45,6 +45,7 @@ public final class ScreenSetupActivity extends Activity implements DisplayManage
 
     private Ui ui;
     private DisplayManager displayManager;
+    private AppStorage storage;
     private File configFile;
     private ScreenSetupStore.Config config = ScreenSetupStore.Config.defaults();
 
@@ -115,8 +116,16 @@ public final class ScreenSetupActivity extends Activity implements DisplayManage
         super.onCreate(savedInstanceState);
         ui = new Ui(this);
         displayManager = getSystemService(DisplayManager.class);
+        storage = new AppStorage(getFilesDir());
+        storage.ensureDirectories();
         configFile = new File(getFilesDir(), ScreenSetupStore.FILE_NAME);
         config = ScreenSetupStore.load(configFile);
+        Boolean liveHudClean = ScreenSetupStore.readCompanionTopHudClean(storage.companionConfigFile());
+        if (liveHudClean != null && liveHudClean.booleanValue() != config.cleanTopHud) {
+            config = new ScreenSetupStore.Config(
+                config.mode, config.explicitGameDisplayId, config.explicitCompanionDisplayId,
+                liveHudClean.booleanValue());
+        }
 
         FrameLayout outer = new FrameLayout(this);
         outer.setBackgroundColor(Ui.PAGE);
@@ -286,6 +295,7 @@ public final class ScreenSetupActivity extends Activity implements DisplayManage
         config = next;
         try {
             ScreenSetupStore.save(configFile, config);
+            ScreenSetupStore.writeCompanionTopHudClean(storage.companionConfigFile(), config.cleanTopHud);
             statusBanner.setText("Saved · " + config.summary());
             statusBanner.setTextColor(Ui.TEAL_DARK);
             statusBanner.setVisibility(View.VISIBLE);

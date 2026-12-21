@@ -131,6 +131,7 @@ int eclipse_ds_is_runtime_ready(void);
 /* Persistent Clean Top / Classic Top HUD mode control across C/C++ game seam. */
 void eclipse_ds_hud_init(void);
 void eclipse_ds_hud_init_with_path(const char* configPath);
+void eclipse_ds_hud_init_with_default(const char* configPath, int32_t defaultMode);
 int eclipse_ds_apply_hud_command_raw(uint8_t cmdType, int32_t arg0);
 uint32_t eclipse_ds_get_top_hud_hidden_mask(uint8_t phase);
 

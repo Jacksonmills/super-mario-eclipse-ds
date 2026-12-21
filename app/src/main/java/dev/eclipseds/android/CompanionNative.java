@@ -32,5 +32,7 @@ final class CompanionNative {
                                         int surfaceWidth, int surfaceHeight);
     static native void nativeSetSecondaryDisplayActive(boolean active);
     static native void nativeSetRequestedTopHudMode(int mode);
+    static native void nativeInitHudConfig(String configPath, int defaultMode);
+    static native void nativeSetMapDirectories(String customMapsDir, String cacheRootDir);
     static native void nativeShutdown();
 }

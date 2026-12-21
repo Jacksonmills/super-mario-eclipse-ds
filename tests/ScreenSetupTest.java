@@ -262,6 +262,21 @@ public final class ScreenSetupTest {
             // Null/empty text also parses cleanly to defaults.
             ScreenSetupStore.Config emptyParsed = ScreenSetupStore.parse("");
             checkEquals(ScreenSetupStore.Mode.AUTO, emptyParsed.mode, "Empty string parses to AUTO");
+
+            // Companion eclipse_ds.cfg top_hud_mode bidirectional sync preserves unrelated keys.
+            File companionCfg = new File(tmpDir, "eclipse_ds.cfg");
+            check(ScreenSetupStore.readCompanionTopHudClean(companionCfg) == null,
+                "Missing companion config returns null top_hud_mode");
+            Files.write(companionCfg.toPath(),
+                ("# header\nother_key = 42\ntop_hud_mode = classic\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            checkEquals(Boolean.FALSE, ScreenSetupStore.readCompanionTopHudClean(companionCfg),
+                "Reads classic top_hud_mode from eclipse_ds.cfg");
+            ScreenSetupStore.writeCompanionTopHudClean(companionCfg, true);
+            checkEquals(Boolean.TRUE, ScreenSetupStore.readCompanionTopHudClean(companionCfg),
+                "Writes clean top_hud_mode to eclipse_ds.cfg");
+            String updatedText = new String(Files.readAllBytes(companionCfg.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            check(updatedText.contains("other_key = 42"), "Updating top_hud_mode preserves unrelated keys");
+            companionCfg.delete();
         } finally {
             if (cfgFile.exists()) cfgFile.delete();
             tmpDir.delete();

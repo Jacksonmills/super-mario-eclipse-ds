@@ -258,11 +258,13 @@ public final class SaveManagerTest {
             byte[] discBytes = "GMSE04-mock-disc".getBytes(StandardCharsets.US_ASCII);
             byte[] mapBytes = "PNG-mock-map".getBytes(StandardCharsets.US_ASCII);
             byte[] settingsBytes = "frame_rate=60\nwidescreen=16:9\n".getBytes(StandardCharsets.UTF_8);
+            byte[] companionCfgBytes = "top_hud_mode = classic\n".getBytes(StandardCharsets.UTF_8);
             byte[] saveBytes = deterministicPayload(7, 0xBEEF);
 
             Files.write(v1.eclipseDisc().toPath(), discBytes);
             Files.write(new File(v1.bakedMapsDir(), "bianco_01.png").toPath(), mapBytes);
             Files.write(v1.settingsFile().toPath(), settingsBytes);
+            Files.write(v1.companionConfigFile().toPath(), companionCfgBytes);
             SaveManager.importGci(v1.cardDir(), v1.previousSavesDir(),
                 new ByteArrayInputStream(buildDolphinGci("GMSE", "04", "super_mario_sunshine",
                     0x01, 5555, 0x44, 0x05, 0x0F, 0x04, saveBytes)));
@@ -276,6 +278,8 @@ public final class SaveManagerTest {
                 "cached baked maps persist under filesDir across in-place APK update");
             expect(Arrays.equals(settingsBytes, Files.readAllBytes(v2.settingsFile().toPath())),
                 "settings.txt persists across in-place APK update");
+            expect(Arrays.equals(companionCfgBytes, Files.readAllBytes(v2.companionConfigFile().toPath())),
+                "eclipse_ds.cfg persists under filesDir/game across in-place APK update");
             expect(Arrays.equals(saveBytes, Files.readAllBytes(new File(v2.cardDir(), "GMSE04_super_mario_sunshine.dat").toPath())),
                 "card-a saves persist across in-place APK update");
             expect(v2.customMapsDir().isDirectory(),

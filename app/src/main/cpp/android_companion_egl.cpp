@@ -535,6 +535,30 @@ Java_dev_eclipseds_android_CompanionNative_nativeSetRequestedTopHudMode(
 }
 
 JNIEXPORT void JNICALL __attribute__((visibility("default")))
+Java_dev_eclipseds_android_CompanionNative_nativeInitHudConfig(
+    JNIEnv* env, jclass /*clazz*/, jstring configPath, jint defaultMode) {
+    const char* pathChars = (env && configPath) ? env->GetStringUTFChars(configPath, nullptr) : nullptr;
+    eclipse_ds_hud_init_with_default(pathChars, static_cast<int32_t>(defaultMode));
+    if (pathChars) {
+        env->ReleaseStringUTFChars(configPath, pathChars);
+    }
+}
+
+JNIEXPORT void JNICALL __attribute__((visibility("default")))
+Java_dev_eclipseds_android_CompanionNative_nativeSetMapDirectories(
+    JNIEnv* env, jclass /*clazz*/, jstring customMapsDir, jstring cacheRootDir) {
+    const char* customChars = (env && customMapsDir) ? env->GetStringUTFChars(customMapsDir, nullptr) : nullptr;
+    const char* cacheChars = (env && cacheRootDir) ? env->GetStringUTFChars(cacheRootDir, nullptr) : nullptr;
+    eclipse_ds_set_map_directories(customChars, cacheChars);
+    if (customChars) {
+        env->ReleaseStringUTFChars(customMapsDir, customChars);
+    }
+    if (cacheChars) {
+        env->ReleaseStringUTFChars(cacheRootDir, cacheChars);
+    }
+}
+
+JNIEXPORT void JNICALL __attribute__((visibility("default")))
 Java_dev_eclipseds_android_CompanionNative_nativeShutdown(
     JNIEnv* /*env*/, jclass /*clazz*/) {
     eclipse_ds::globalBridge().setSecondaryDisplayActive(false);

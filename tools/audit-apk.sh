@@ -13,13 +13,19 @@ sdk_root=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}
 build_tools="$sdk_root/build-tools/36.0.0"
 zipalign_bin="$build_tools/zipalign"
 aapt2_bin="$build_tools/aapt2"
+apksigner_bin="$build_tools/apksigner"
 
 [[ -x "$zipalign_bin" ]] || { echo "FAIL: zipalign not found at $zipalign_bin" >&2; exit 1; }
 [[ -x "$aapt2_bin" ]] || { echo "FAIL: aapt2 not found at $aapt2_bin" >&2; exit 1; }
+[[ -x "$apksigner_bin" ]] || { echo "FAIL: apksigner not found at $apksigner_bin" >&2; exit 1; }
 
 # 1. ZIP 16 KiB alignment check
 "$zipalign_bin" -c -P 16 4 "$apk" || { echo "FAIL: APK failed zipalign -c -P 16 4" >&2; exit 1; }
 echo "PASS: zipalign -c -P 16 4"
+
+# 1b. APK signature verification
+"$apksigner_bin" verify "$apk" || { echo "FAIL: APK failed apksigner verify" >&2; exit 1; }
+echo "PASS: apksigner verify"
 
 # 2. Package identity & label check
 badging=$("$aapt2_bin" dump badging "$apk")
@@ -70,6 +76,12 @@ for cols in loads:
 print(f"PASS: {so.split('/')[-1]} ({len(loads)} PT_LOAD segments >= 16 KiB)")
 PY
 done
-[[ $so_count -ge 3 ]] || { echo "FAIL: expected at least 3 arm64-v8a .so libraries (libsms, libsmsbootstrap, libSDL2), found $so_count" >&2; exit 1; }
+for required_so in libsms.so libsmsbootstrap.so libSDL2.so libeclipse_ds_companion.so; do
+  [[ -f "$tmp_dir/lib/arm64-v8a/$required_so" ]] || {
+    echo "FAIL: missing required arm64-v8a shared library: $required_so" >&2
+    exit 1
+  }
+done
+[[ $so_count -ge 4 ]] || { echo "FAIL: expected at least 4 arm64-v8a .so libraries (libsms, libsmsbootstrap, libSDL2, libeclipse_ds_companion), found $so_count" >&2; exit 1; }
 
 echo "PASS: APK audit complete ($apk, $so_count ARM64 libraries verified)"
